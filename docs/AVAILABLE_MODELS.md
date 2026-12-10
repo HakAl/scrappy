@@ -73,7 +73,7 @@ Last updated: 2025-11-17
 
 This document lists all models discovered from provider APIs, with emphasis on instruction-tuned variants that are better suited for structured JSON output (critical for agent tool-calling).
 
-Good resource here: https://github.com/cheahjs/free-llm-api-resources
+Good resource here: https://github.com/mnfst/awesome-free-llm-apis
 
 ## Summary
 
