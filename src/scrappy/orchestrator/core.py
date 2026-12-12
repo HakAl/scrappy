@@ -4,6 +4,7 @@ Core AgentOrchestrator implementation.
 Central coordinator for multi-provider LLM agent team using composition.
 """
 
+from dataclasses import replace
 import threading
 import time
 from typing import Awaitable, Callable, Optional, Iterator, AsyncIterator, TypeVar, TYPE_CHECKING
@@ -63,6 +64,21 @@ from ..infrastructure.logging import get_logger
 
 T = TypeVar("T")
 logger = get_logger(__name__)
+
+
+def _merge_failure_summaries(
+    live: dict[str, FailureRecord],
+    attempts: dict[str, FailureRecord],
+) -> dict[str, FailureRecord]:
+    """Keep attempt evidence while using only live selector waits."""
+    combined = dict(live)
+    for model, attempt in attempts.items():
+        current = live.get(model)
+        if current is None:
+            combined[model] = replace(attempt, retry_after=None)
+        elif current.kind == attempt.kind:
+            combined[model] = replace(attempt, retry_after=current.retry_after)
+    return combined
 
 
 def _format_trace_chain(attempts_list: list[ProviderAttempt]) -> Optional[str]:
@@ -295,9 +311,9 @@ class AgentOrchestrator:
             provider_fallback_metrics.record_selection_exhausted(
                 selection_type=selection_type.value,
             )
-            combined_summary = dict(getattr(error, "failure_summary", {}) or {})
-            if failure_summary:
-                combined_summary.update(failure_summary)
+            combined_summary = _merge_failure_summaries(
+                error.failure_summary, failure_summary or {},
+            )
             raise AllModelsRateLimitedError(
                 str(error),
                 failure_summary=combined_summary,

@@ -1552,3 +1552,140 @@ def test_stream_validated_explicit_model_still_falls_back_past_small_candidate()
     assert llm_service.calls == [CHAT_32K_MODEL, FAST_128K_MODEL]
     assert CHAT_8K_MODEL not in llm_service.calls
     assert "".join(chunk.content for chunk in chunks) == STREAM_CONTENT
+
+
+# S2 streaming exhaustion: T9-T13.
+class S2FailingStream:
+    """External LLM boundary with deterministic errors and elapsed attempt time."""
+
+    def __init__(self, clock, failures):
+        self.clock = clock
+        self.failures = failures
+        self.calls = []
+
+    def stream_completion_direct(self, model, messages, **kwargs):
+        self.calls.append(model)
+        delay, error = self.failures[model]
+        self.clock.advance(delay)
+        raise error
+        yield  # Make the boundary a streaming iterator.
+
+
+def s2_stream_exhaustion(models, selection_type, failures):
+    clock = FakeClock()
+    selector = ModelSelectionService(
+        configured_models=set(models),
+        model_priorities={selection_type: models},
+        availability_tracker=ModelAvailabilityTracker(now=clock),
+    )
+    service = S2FailingStream(clock, failures)
+    orchestrator = make_orchestrator(
+        llm_service=service, model_selector=selector, delegation_manager=Mock(),
+    )
+    with pytest.raises(SelectionExhaustedError) as caught:
+        list(orchestrator.stream_completion_with_fallback(
+            messages=[{"role": "user", "content": "test"}],
+            selection_type=selection_type,
+        ))
+    return caught.value, service
+
+
+def s2_rate_error(model, wait):
+    return RateLimitError(
+        f"Original attempt for {model}",
+        provider_name=model.split("/", 1)[0],
+        retry_after=wait,
+    )
+
+
+def test_s2_t9_chat_deprecated_does_not_call_ineligible_fallback():
+    error, service = s2_stream_exhaustion(
+        [CHAT_32K_MODEL, CHAT_8K_MODEL], ModelSelectionType.CHAT,
+        {CHAT_32K_MODEL: (0, ProviderExecutionError(
+            "Retired chat model", provider_name="groq",
+            failure_kind=FailureKind.DEPRECATED,
+        ))},
+    )
+    assert str(error) == "No chat models are currently available."
+    assert service.calls == [CHAT_32K_MODEL]
+    assert set(error.failure_summary) == {CHAT_32K_MODEL}
+    assert "deprecated" in error.suggestion
+
+
+def test_s2_t10_stream_fractional_retry_uses_live_floor():
+    error, service = s2_stream_exhaustion(
+        [CHAT_32K_MODEL], ModelSelectionType.CHAT,
+        {CHAT_32K_MODEL: (0, s2_rate_error(CHAT_32K_MODEL, 0.4))},
+    )
+    assert service.calls == [CHAT_32K_MODEL]
+    assert str(error) == "All chat models are rate limited. Try again in 1 seconds."
+    assert "Wait at least 1s" in error.suggestion
+    assert error.failure_summary[CHAT_32K_MODEL].retry_after == 1
+
+
+def test_s2_t11_stream_large_retry_uses_live_cap():
+    error, service = s2_stream_exhaustion(
+        [CHAT_32K_MODEL], ModelSelectionType.CHAT,
+        {CHAT_32K_MODEL: (0, s2_rate_error(CHAT_32K_MODEL, 200000))},
+    )
+    assert service.calls == [CHAT_32K_MODEL]
+    assert str(error) == "All chat models are rate limited. Try again in 86400 seconds."
+    assert "Wait at least 86400s" in error.suggestion
+    assert error.failure_summary[CHAT_32K_MODEL].retry_after == 86400
+
+
+def test_s2_t12_stream_elapsed_attempt_preserves_evidence_and_live_wait():
+    error, service = s2_stream_exhaustion(
+        [PRIMARY_MODEL, FALLBACK_MODEL], ModelSelectionType.INSTRUCT,
+        {
+            PRIMARY_MODEL: (0, s2_rate_error(PRIMARY_MODEL, 30)),
+            FALLBACK_MODEL: (20, s2_rate_error(FALLBACK_MODEL, 60)),
+        },
+    )
+    assert service.calls == [PRIMARY_MODEL, FALLBACK_MODEL]
+    assert str(error) == "All instruct models are rate limited. Try again in 10 seconds."
+    assert "Wait at least 10s" in error.suggestion
+    assert error.failure_summary[PRIMARY_MODEL].retry_after == 10
+    assert error.failure_summary[FALLBACK_MODEL].retry_after == 60
+    for model in (PRIMARY_MODEL, FALLBACK_MODEL):
+        assert error.failure_summary[model].provider == model.split("/", 1)[0]
+        assert error.failure_summary[model].message == str(s2_rate_error(
+            model, 30 if model == PRIMARY_MODEL else 60,
+        ))
+
+
+def test_s2_t13_stream_expired_attempt_has_evidence_without_stale_wait():
+    error, service = s2_stream_exhaustion(
+        [PRIMARY_MODEL, FALLBACK_MODEL], ModelSelectionType.INSTRUCT,
+        {
+            PRIMARY_MODEL: (0, s2_rate_error(PRIMARY_MODEL, 5)),
+            FALLBACK_MODEL: (10, s2_rate_error(FALLBACK_MODEL, 60)),
+        },
+    )
+    assert service.calls == [PRIMARY_MODEL, FALLBACK_MODEL]
+    assert str(error) == "No instruct models are currently available."
+    assert set(error.failure_summary) == {PRIMARY_MODEL, FALLBACK_MODEL}
+    assert error.failure_summary[PRIMARY_MODEL].retry_after is None
+    assert error.failure_summary[PRIMARY_MODEL].message == str(s2_rate_error(PRIMARY_MODEL, 5))
+    assert error.failure_summary[PRIMARY_MODEL].provider == "cerebras"
+    assert error.failure_summary[FALLBACK_MODEL].retry_after == 60
+    assert "Wait at least 60s" in error.suggestion
+    assert "Wait at least 5s" not in error.suggestion
+    assert "Wait at least 0s" not in error.suggestion
+
+
+@pytest.mark.parametrize("waits", [(None, 120), (120, None)])
+def test_s2_t14_stream_default_retry_matches_live_wait(waits):
+    error, service = s2_stream_exhaustion(
+        [PRIMARY_MODEL, FALLBACK_MODEL], ModelSelectionType.INSTRUCT,
+        {
+            PRIMARY_MODEL: (0, s2_rate_error(PRIMARY_MODEL, waits[0])),
+            FALLBACK_MODEL: (0, s2_rate_error(FALLBACK_MODEL, waits[1])),
+        },
+    )
+    assert service.calls == [PRIMARY_MODEL, FALLBACK_MODEL]
+    assert str(error) == "All instruct models are rate limited. Try again in 60 seconds."
+    assert "Wait at least 60s" in error.suggestion
+    assert set(error.failure_summary) == {PRIMARY_MODEL, FALLBACK_MODEL}
+    for model, wait in zip((PRIMARY_MODEL, FALLBACK_MODEL), waits):
+        assert error.failure_summary[model].retry_after == (60 if wait is None else 120)
