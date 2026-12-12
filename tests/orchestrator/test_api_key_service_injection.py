@@ -28,7 +28,7 @@ from scrappy.orchestrator.output import NullOutput
 from tests.cli.helpers import MockApiKeyConfigService
 from tests.default_path_tripwire import armed_default_path_tripwire
 
-GROQ_CHAT_MODEL = "groq/llama-3.3-70b-versatile"
+GROQ_CHAT_MODEL = "groq/openai/gpt-oss-120b"
 CEREBRAS_CHAT_MODEL = "cerebras/llama-3.3-70b"
 GROQ_KEY = "GROQ_API_KEY"
 CEREBRAS_KEY = "CEREBRAS_API_KEY"

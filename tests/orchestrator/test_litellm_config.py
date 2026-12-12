@@ -32,7 +32,7 @@ class TestBuildModelList:
         fast_models = [m for m in model_list if m["model_name"] == "fast"]
         assert len(fast_models) >= 1
         assert any(
-            m["litellm_params"]["model"] == "groq/llama-3.1-8b-instant"
+            m["litellm_params"]["model"] == "groq/openai/gpt-oss-20b"
             for m in fast_models
         )
 
@@ -78,7 +78,7 @@ class TestBuildModelList:
         # Groq adds kimi-k2 to instruct tier
         assert len(instruct_models) >= 1
         assert any(
-            m["litellm_params"]["model"] == "groq/moonshotai/kimi-k2-instruct"
+            m["litellm_params"]["model"] == "groq/openai/gpt-oss-120b"
             for m in instruct_models
         )
 
@@ -147,7 +147,7 @@ class TestBuildModelList:
 
         assert instruct_ids[:4] == [
             "cerebras/gpt-oss-120b",
-            "groq/moonshotai/kimi-k2-instruct",
+            "groq/openai/gpt-oss-120b",
             "cerebras/zai-glm-4.7",
             "gemini/gemini-2.5-flash",
         ]
@@ -287,6 +287,12 @@ class TestGetAvailableGroups:
         assert "fast" in groups
         assert "instruct" in groups
 
+    def test_gemini_key_alone_does_not_report_chat(self):
+        """Gemini is not in the chat priorities, so chat is not available."""
+        api_key_service = MockApiKeyService(keys={"GEMINI_API_KEY": "test-key"})
+
+        assert get_available_groups(api_key_service) == {"instruct"}
+
     def test_returns_empty_when_no_keys(self):
         """Verify empty when no keys configured."""
         api_key_service = MockApiKeyService(keys={})
@@ -321,7 +327,7 @@ class TestModelMetadata:
         # Models actually used for agent instruct tier (from build_model_list)
         agent_instruct_models = [
             "cerebras/gpt-oss-120b",
-            "groq/moonshotai/kimi-k2-instruct",
+            "groq/openai/gpt-oss-120b",
             "cerebras/zai-glm-4.7",
             "gemini/gemini-2.5-flash",
         ]

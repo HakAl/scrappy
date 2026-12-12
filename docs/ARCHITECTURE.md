@@ -26,8 +26,8 @@ Orchestrator (LiteLLM Router)
     ├─── Cerebras (Primary - 14,400 RPD)
     │     └─ llama3.1-8b, llama-3.3-70b, qwen-3-235b-instruct, gpt-oss-120b
     │
-    ├─── Groq (Secondary - 7,000 RPD)
-    │     └─ kimi-k2-instruct, llama-3.1-8b-instant, llama-3.3-70b-versatile
+    ├─── Groq (Secondary - published limit 1,000 RPD per model)
+    │     └─ openai/gpt-oss-120b, openai/gpt-oss-20b
     │
     ├─── Gemini (Overflow - 1,650 RPD, auto-fallback)
     │     └─ gemini-2.5-flash-lite, gemini-2.0-flash, etc.
@@ -127,16 +127,16 @@ Providers are managed through LiteLLM Router, configured in `src/scrappy/orchest
 
 | Group | Purpose | Models |
 |-------|---------|--------|
-| `fast` | Speed priority, simple tasks | llama-3.1-8b (Groq, Cerebras, SambaNova) |
-| `chat` | Conversation, tool-capable | gemini-2.5-flash, kimi-k2-instruct |
-| `instruct` | Agent tasks, tool use | qwen-3-235b-instruct, gpt-oss-120b, kimi-k2, gemini |
+| `fast` | Speed priority, simple tasks | gpt-oss-20b (Groq), llama-3.1-8b (Cerebras, SambaNova) |
+| `chat` | Conversation, tool-capable | gpt-oss-120b, gpt-oss-20b (Groq) |
+| `instruct` | Agent tasks, tool use | qwen-3-235b-instruct, gpt-oss-120b (Cerebras, Groq), gemini |
 
 **Provider Details:**
 
 | Provider | Daily Quota | Best For | Notes |
 |----------|-------------|----------|-------|
 | Cerebras | 14,400 RPD | Fast tier, high volume | Ultra-fast inference (2000+ tok/s) |
-| Groq | 7,000 RPD | Tool-capable models | Hosts Kimi K2 for agent tasks |
+| Groq | published limit 1,000 RPD per model | Tool-capable models | Hosts gpt-oss-120b and gpt-oss-20b |
 | Gemini | 1,650 RPD | Large context, fallback | 1M token context window |
 | SambaNova | ~40 RPD | Backup only | Very limited free tier |
 
@@ -401,7 +401,7 @@ answer = orch.reason(
 ```python
 # Get perspectives from multiple models
 result1 = orch.delegate('cerebras', question, model='llama3.1-8b')
-result2 = orch.delegate('groq', question, model='llama-3.3-70b-versatile')
+result2 = orch.delegate('groq', question, model='groq/openai/gpt-oss-120b')
 result3 = orch.delegate('gemini', question)
 
 # Brain synthesizes
@@ -500,9 +500,8 @@ LiteLLM supports 100+ providers out of the box. Check [LiteLLM docs](https://doc
 ### Combined Capacity
 
 - **Cerebras**: 14,400 RPD
-- **Groq**: 7,000 RPD
+- **Groq**: published limit 1,000 RPD per model
 - **Gemini**: 1,650 RPD
-- **Total**: ~23,000 requests/day
 
 ### Routing Priority
 

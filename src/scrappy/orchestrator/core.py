@@ -7,7 +7,7 @@ Central coordinator for multi-provider LLM agent team using composition.
 from dataclasses import replace
 import threading
 import time
-from typing import Awaitable, Callable, Optional, Iterator, AsyncIterator, TypeVar, TYPE_CHECKING
+from typing import Any, Awaitable, Callable, Optional, Iterator, AsyncIterator, TypeVar, TYPE_CHECKING
 from datetime import datetime
 from uuid import uuid4
 
@@ -326,6 +326,16 @@ class AgentOrchestrator:
     def _min_context_for(self, selection_type: ModelSelectionType) -> int:
         """Return minimum context window for a selection type."""
         return 32768 if selection_type == ModelSelectionType.CHAT else 0
+
+    def _router_options_for(self, selection_type: ModelSelectionType) -> dict[str, Any]:
+        """Return request options that keep chat with the models chat can select.
+
+        The Router resends a prompt that is too long to larger models, which can
+        belong to a provider that is not in the chat list.
+        """
+        if selection_type == ModelSelectionType.CHAT:
+            return {"disable_fallbacks": True}
+        return {}
 
     def _select_initial_model(
         self,
@@ -1215,6 +1225,7 @@ class AgentOrchestrator:
             )
 
         min_context = self._min_context_for(selection_type)
+        kwargs.update(self._router_options_for(selection_type))
 
         # Use ModelSelectionService for deterministic model selection.
         model = self._select_initial_model(selection_type, model, min_context)
@@ -1389,6 +1400,7 @@ class AgentOrchestrator:
             if min_context is None
             else min_context
         )
+        kwargs.update(self._router_options_for(resolved_selection_type))
         selected_model = self._select_initial_model(
             resolved_selection_type,
             model,
@@ -1475,6 +1487,7 @@ class AgentOrchestrator:
             )
 
         min_context = self._min_context_for(selection_type)
+        kwargs.update(self._router_options_for(selection_type))
 
         # Use ModelSelectionService for deterministic model selection.
         model = self._select_initial_model(selection_type, model, min_context)
@@ -1599,6 +1612,7 @@ class AgentOrchestrator:
             )
 
         min_context = self._min_context_for(selection_type)
+        kwargs.update(self._router_options_for(selection_type))
         model = self._select_initial_model(selection_type, model, min_context)
 
         if self.delegation_manager is None:

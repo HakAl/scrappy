@@ -1131,6 +1131,8 @@ class LiteLLMService:
             # Stream chunks
             for chunk in stream:
                 converted = self._convert_chunk(chunk)
+                converted.model = model
+                converted.provider = provider
 
                 # Groq double-final chunk dedup
                 # Some providers send finish_reason twice - skip duplicates

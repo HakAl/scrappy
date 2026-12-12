@@ -1,6 +1,7 @@
 """Focused tests for model-unavailable fallback behavior in AgentOrchestrator."""
 
 import asyncio
+from dataclasses import replace
 from unittest.mock import Mock
 
 import pytest
@@ -11,6 +12,7 @@ from scrappy.orchestrator.core import AgentOrchestrator
 from scrappy.orchestrator.delegation import DelegationManager
 from scrappy.orchestrator.fallback_metrics import provider_fallback_metrics
 from scrappy.orchestrator.failure_policy import SHOULD_RETRY_KINDS
+from scrappy.orchestrator.litellm_config import MODEL_METADATA
 from scrappy.orchestrator.model_selection import (
     ModelAvailabilityTracker,
     ModelSelectionService,
@@ -25,8 +27,8 @@ from tests.helpers import MockApiKeyService
 PRIMARY_MODEL = "cerebras/gpt-oss-120b"
 FALLBACK_MODEL = "groq/moonshotai/kimi-k2-instruct"
 CHAT_8K_MODEL = "cerebras/llama-3.3-70b"
-CHAT_32K_MODEL = "groq/llama-3.3-70b-versatile"
-FAST_128K_MODEL = "groq/llama-3.1-8b-instant"
+CHAT_ELIGIBLE_MODEL = "groq/openai/gpt-oss-120b"
+FAST_128K_MODEL = "groq/openai/gpt-oss-20b"
 GEMINI_MODEL = "gemini/gemini-2.5-flash"
 SAMBANOVA_MODEL = "sambanova/Meta-Llama-3.1-8B-Instruct"
 
@@ -1157,7 +1159,7 @@ def test_chat_initial_selection_respects_min_context():
     """CHAT initial selection should skip configured 8k models."""
     delegation_manager = RecordingDelegationManager()
     selector = ModelSelectionService(
-        configured_models={CHAT_8K_MODEL, CHAT_32K_MODEL},
+        configured_models={CHAT_8K_MODEL, CHAT_ELIGIBLE_MODEL},
     )
     orchestrator = make_orchestrator(
         llm_service=Mock(),
@@ -1170,20 +1172,20 @@ def test_chat_initial_selection_respects_min_context():
         selection_type=ModelSelectionType.CHAT,
     )
 
-    assert delegation_manager.calls == [CHAT_32K_MODEL]
-    assert response.model == CHAT_32K_MODEL
+    assert delegation_manager.calls == [CHAT_ELIGIBLE_MODEL]
+    assert response.model == CHAT_ELIGIBLE_MODEL
 
 
 def test_chat_fallback_selection_respects_min_context():
     """CHAT fallback should skip lower-context candidates."""
     delegation_manager = RateLimitThenWorkingDelegationManager(
-        failing_models={CHAT_32K_MODEL},
+        failing_models={CHAT_ELIGIBLE_MODEL},
     )
     selector = ModelSelectionService(
-        configured_models={CHAT_32K_MODEL, CHAT_8K_MODEL, FAST_128K_MODEL},
+        configured_models={CHAT_ELIGIBLE_MODEL, CHAT_8K_MODEL, FAST_128K_MODEL},
         model_priorities={
             ModelSelectionType.CHAT: [
-                CHAT_32K_MODEL,
+                CHAT_ELIGIBLE_MODEL,
                 CHAT_8K_MODEL,
                 FAST_128K_MODEL,
             ],
@@ -1200,7 +1202,7 @@ def test_chat_fallback_selection_respects_min_context():
         selection_type=ModelSelectionType.CHAT,
     )
 
-    assert delegation_manager.calls == [CHAT_32K_MODEL, FAST_128K_MODEL]
+    assert delegation_manager.calls == [CHAT_ELIGIBLE_MODEL, FAST_128K_MODEL]
     assert response.model == FAST_128K_MODEL
 
 
@@ -1275,7 +1277,7 @@ def test_refresh_provider_configuration_updates_selector_and_clears_auth():
     assert llm_service.configure_calls == 1
     assert orchestrator.model_selector is selector
     assert selector.select(ModelSelectionType.FAST) == "cerebras/llama3.1-8b"
-    assert selector.is_configured("groq/llama-3.1-8b-instant") is True
+    assert selector.is_configured(FAST_128K_MODEL) is True
 
 
 # --- Explicit streaming model context contract (scrappy-27ho) -----------------
@@ -1321,11 +1323,11 @@ class RecordingStreamLLMService:
 def make_chat_selector_small_first() -> ModelSelectionService:
     """Real CHAT selector whose top priority is below the CHAT minimum."""
     return ModelSelectionService(
-        configured_models={CHAT_8K_MODEL, CHAT_32K_MODEL, FAST_128K_MODEL},
+        configured_models={CHAT_8K_MODEL, CHAT_ELIGIBLE_MODEL, FAST_128K_MODEL},
         model_priorities={
             ModelSelectionType.CHAT: [
                 CHAT_8K_MODEL,
-                CHAT_32K_MODEL,
+                CHAT_ELIGIBLE_MODEL,
                 FAST_128K_MODEL,
             ],
         },
@@ -1335,10 +1337,10 @@ def make_chat_selector_small_first() -> ModelSelectionService:
 def make_chat_selector_eligible_first() -> ModelSelectionService:
     """Real CHAT selector with an eligible head and a too-small middle candidate."""
     return ModelSelectionService(
-        configured_models={CHAT_32K_MODEL, CHAT_8K_MODEL, FAST_128K_MODEL},
+        configured_models={CHAT_ELIGIBLE_MODEL, CHAT_8K_MODEL, FAST_128K_MODEL},
         model_priorities={
             ModelSelectionType.CHAT: [
-                CHAT_32K_MODEL,
+                CHAT_ELIGIBLE_MODEL,
                 CHAT_8K_MODEL,
                 FAST_128K_MODEL,
             ],
@@ -1372,8 +1374,13 @@ def test_stream_explicit_model_below_min_context_is_rejected_before_dispatch():
     assert llm_service.calls == []
 
 
-def test_stream_explicit_model_at_min_context_boundary_streams():
+def test_stream_explicit_model_at_min_context_boundary_streams(monkeypatch):
     """context_length == min_context is sufficient, guarding a < to <= slip."""
+    monkeypatch.setitem(
+        MODEL_METADATA,
+        CHAT_ELIGIBLE_MODEL,
+        replace(MODEL_METADATA[CHAT_ELIGIBLE_MODEL], context_length=32768),
+    )
     llm_service = RecordingStreamLLMService()
     orchestrator = make_orchestrator(
         llm_service=llm_service,
@@ -1383,11 +1390,11 @@ def test_stream_explicit_model_at_min_context_boundary_streams():
 
     chunks = list(orchestrator.stream_completion_with_fallback(
         messages=[{"role": "user", "content": "test"}],
-        model=CHAT_32K_MODEL,
+        model=CHAT_ELIGIBLE_MODEL,
         selection_type=ModelSelectionType.CHAT,
     ))
 
-    assert llm_service.calls == [CHAT_32K_MODEL]
+    assert llm_service.calls == [CHAT_ELIGIBLE_MODEL]
     assert "".join(chunk.content for chunk in chunks) == STREAM_CONTENT
 
 
@@ -1532,13 +1539,13 @@ def test_stream_auto_selection_still_skips_small_chat_candidate():
         selection_type=ModelSelectionType.CHAT,
     ))
 
-    assert llm_service.calls == [CHAT_32K_MODEL]
+    assert llm_service.calls == [CHAT_ELIGIBLE_MODEL]
     assert "".join(chunk.content for chunk in chunks) == STREAM_CONTENT
 
 
 def test_stream_validated_explicit_model_still_falls_back_past_small_candidate():
     """A passing explicit model still falls back, and 8K is never dispatched."""
-    llm_service = RecordingStreamLLMService(rate_limited_models={CHAT_32K_MODEL})
+    llm_service = RecordingStreamLLMService(rate_limited_models={CHAT_ELIGIBLE_MODEL})
     orchestrator = make_orchestrator(
         llm_service=llm_service,
         model_selector=make_chat_selector_eligible_first(),
@@ -1547,12 +1554,12 @@ def test_stream_validated_explicit_model_still_falls_back_past_small_candidate()
 
     chunks = list(orchestrator.stream_completion_with_fallback(
         messages=[{"role": "user", "content": "test"}],
-        model=CHAT_32K_MODEL,
+        model=CHAT_ELIGIBLE_MODEL,
         selection_type=ModelSelectionType.CHAT,
         auto_fallback=True,
     ))
 
-    assert llm_service.calls == [CHAT_32K_MODEL, FAST_128K_MODEL]
+    assert llm_service.calls == [CHAT_ELIGIBLE_MODEL, FAST_128K_MODEL]
     assert CHAT_8K_MODEL not in llm_service.calls
     assert "".join(chunk.content for chunk in chunks) == STREAM_CONTENT
 
@@ -1603,38 +1610,38 @@ def s2_rate_error(model, wait):
 
 def test_s2_t9_chat_deprecated_does_not_call_ineligible_fallback():
     error, service = s2_stream_exhaustion(
-        [CHAT_32K_MODEL, CHAT_8K_MODEL], ModelSelectionType.CHAT,
-        {CHAT_32K_MODEL: (0, ProviderExecutionError(
+        [CHAT_ELIGIBLE_MODEL, CHAT_8K_MODEL], ModelSelectionType.CHAT,
+        {CHAT_ELIGIBLE_MODEL: (0, ProviderExecutionError(
             "Retired chat model", provider_name="groq",
             failure_kind=FailureKind.DEPRECATED,
         ))},
     )
     assert str(error) == "No chat models are currently available."
-    assert service.calls == [CHAT_32K_MODEL]
-    assert set(error.failure_summary) == {CHAT_32K_MODEL}
+    assert service.calls == [CHAT_ELIGIBLE_MODEL]
+    assert set(error.failure_summary) == {CHAT_ELIGIBLE_MODEL}
     assert "deprecated" in error.suggestion
 
 
 def test_s2_t10_stream_fractional_retry_uses_live_floor():
     error, service = s2_stream_exhaustion(
-        [CHAT_32K_MODEL], ModelSelectionType.CHAT,
-        {CHAT_32K_MODEL: (0, s2_rate_error(CHAT_32K_MODEL, 0.4))},
+        [CHAT_ELIGIBLE_MODEL], ModelSelectionType.CHAT,
+        {CHAT_ELIGIBLE_MODEL: (0, s2_rate_error(CHAT_ELIGIBLE_MODEL, 0.4))},
     )
-    assert service.calls == [CHAT_32K_MODEL]
+    assert service.calls == [CHAT_ELIGIBLE_MODEL]
     assert str(error) == "All chat models are rate limited. Try again in 1 seconds."
     assert "Wait at least 1s" in error.suggestion
-    assert error.failure_summary[CHAT_32K_MODEL].retry_after == 1
+    assert error.failure_summary[CHAT_ELIGIBLE_MODEL].retry_after == 1
 
 
 def test_s2_t11_stream_large_retry_uses_live_cap():
     error, service = s2_stream_exhaustion(
-        [CHAT_32K_MODEL], ModelSelectionType.CHAT,
-        {CHAT_32K_MODEL: (0, s2_rate_error(CHAT_32K_MODEL, 200000))},
+        [CHAT_ELIGIBLE_MODEL], ModelSelectionType.CHAT,
+        {CHAT_ELIGIBLE_MODEL: (0, s2_rate_error(CHAT_ELIGIBLE_MODEL, 200000))},
     )
-    assert service.calls == [CHAT_32K_MODEL]
+    assert service.calls == [CHAT_ELIGIBLE_MODEL]
     assert str(error) == "All chat models are rate limited. Try again in 86400 seconds."
     assert "Wait at least 86400s" in error.suggestion
-    assert error.failure_summary[CHAT_32K_MODEL].retry_after == 86400
+    assert error.failure_summary[CHAT_ELIGIBLE_MODEL].retry_after == 86400
 
 
 def test_s2_t12_stream_elapsed_attempt_preserves_evidence_and_live_wait():
@@ -1742,3 +1749,91 @@ def test_delegate_chat_recipients(configured: set[str], recipients: list[str]) -
     context size after chat selection finds no model (scrappy-dd1l).
     """
     assert _delegate_chat_recipients(configured) == recipients
+
+
+# S3 current Groq chat route, using the shipped catalog priorities.
+S3_GROQ_120B = "groq/openai/gpt-oss-120b"
+S3_GROQ_20B = "groq/openai/gpt-oss-20b"
+
+
+class S3Stream:
+    """External LLM boundary: each model yields its text, then its error if any."""
+
+    def __init__(self, script):
+        self.script = script
+        self.calls = []
+
+    def stream_completion_direct(self, model, messages, **kwargs):
+        self.calls.append(model)
+        text, error = self.script[model]
+        if text:
+            yield StreamChunk(content=text, model=model, provider="groq")
+        if error is not None:
+            raise error
+
+
+def s3_chat(script, configured=(S3_GROQ_120B, S3_GROQ_20B)):
+    service = S3Stream(script)
+    orchestrator = make_orchestrator(
+        llm_service=service,
+        model_selector=ModelSelectionService(configured_models=set(configured)),
+        delegation_manager=Mock(),
+    )
+    return service, orchestrator.stream_completion_with_fallback(
+        messages=[{"role": "user", "content": "test"}],
+        selection_type=ModelSelectionType.CHAT,
+    )
+
+
+def s3_error(kind):
+    if kind == FailureKind.RATE_LIMIT:
+        return RateLimitError("limited", provider_name="groq", retry_after=30)
+    return ProviderExecutionError("failed", provider_name="groq", failure_kind=kind)
+
+
+@pytest.mark.parametrize("kind", [FailureKind.RATE_LIMIT, FailureKind.DEPRECATED])
+def test_s3_groq_only_chat_fails_over_to_second_groq_model(kind):
+    service, stream = s3_chat({
+        S3_GROQ_120B: ("", s3_error(kind)), S3_GROQ_20B: ("answer", None),
+    })
+    assert "".join(chunk.content for chunk in stream) == "answer"
+    assert service.calls == [S3_GROQ_120B, S3_GROQ_20B]
+
+
+def test_s3_chat_does_not_switch_model_after_visible_text():
+    service, stream = s3_chat({
+        S3_GROQ_120B: ("partial", s3_error(FailureKind.RATE_LIMIT)),
+        S3_GROQ_20B: ("answer", None),
+    })
+    seen = []
+    with pytest.raises(RateLimitError):
+        for chunk in stream:
+            seen.append(chunk.content)
+    assert seen == ["partial"]
+    assert service.calls == [S3_GROQ_120B]
+
+
+def test_s3_chat_exhaustion_after_both_groq_models_reports_shortest_wait():
+    service, stream = s3_chat({
+        S3_GROQ_120B: ("", s3_rate(90)), S3_GROQ_20B: ("", s3_rate(40)),
+    })
+    with pytest.raises(SelectionExhaustedError, match="Try again in 40 seconds"):
+        list(stream)
+    assert service.calls == [S3_GROQ_120B, S3_GROQ_20B]
+
+
+def test_s3_chat_selection_excludes_gemini_when_both_groq_models_fail():
+    service, stream = s3_chat(
+        {
+            S3_GROQ_120B: ("", s3_rate(90)), S3_GROQ_20B: ("", s3_rate(40)),
+            GEMINI_MODEL: ("leaked", None),
+        },
+        configured=(S3_GROQ_120B, S3_GROQ_20B, GEMINI_MODEL),
+    )
+    with pytest.raises(SelectionExhaustedError):
+        list(stream)
+    assert service.calls == [S3_GROQ_120B, S3_GROQ_20B]
+
+
+def s3_rate(wait):
+    return RateLimitError("limited", provider_name="groq", retry_after=wait)

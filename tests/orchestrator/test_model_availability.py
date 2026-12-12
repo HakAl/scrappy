@@ -378,14 +378,14 @@ class TestModelSelectionServiceRateLimits:
         service = ModelSelectionService(
             configured_models={
                 "cerebras/llama-3.3-70b",
-                "groq/llama-3.3-70b-versatile",
-                "groq/llama-3.1-8b-instant",
+                "groq/openai/gpt-oss-120b",
+                "groq/openai/gpt-oss-20b",
             },
             model_priorities={
                 ModelSelectionType.CHAT: [
                     "cerebras/llama-3.3-70b",
-                    "groq/llama-3.3-70b-versatile",
-                    "groq/llama-3.1-8b-instant",
+                    "groq/openai/gpt-oss-120b",
+                    "groq/openai/gpt-oss-20b",
                 ]
             },
         )
@@ -393,10 +393,10 @@ class TestModelSelectionServiceRateLimits:
         selected = service.select(
             ModelSelectionType.CHAT,
             min_context=32768,
-            exclude={"groq/llama-3.3-70b-versatile"},
+            exclude={"groq/openai/gpt-oss-120b"},
         )
 
-        assert selected == "groq/llama-3.1-8b-instant"
+        assert selected == "groq/openai/gpt-oss-20b"
 
     def test_selection_exhausted_has_failure_summary(self):
         """Selection exhaustion exposes tracker-derived failure records."""
@@ -537,7 +537,7 @@ class TestModelSelectionServiceEdgeCases:
 
 
 # S2 truthful exhaustion: T1-T8.
-S2_GROQ = "groq/llama-3.3-70b-versatile"
+S2_GROQ = "groq/openai/gpt-oss-120b"
 S2_CEREBRAS = "cerebras/llama-3.3-70b"
 
 
@@ -561,7 +561,7 @@ def test_s2_t1_ineligible_healthy_model_does_not_zero_wait():
 
 
 def test_s2_t2_deprecated_fast_has_neutral_headline():
-    model = "groq/llama-3.1-8b-instant"
+    model = "groq/openai/gpt-oss-20b"
     selector, _ = s2_selector([model], ModelSelectionType.FAST)
     selector.mark_unhealthy(model, FailureKind.DEPRECATED)
     with pytest.raises(SelectionExhaustedError) as caught:

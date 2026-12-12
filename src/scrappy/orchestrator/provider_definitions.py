@@ -49,7 +49,7 @@ PROVIDERS: Dict[str, ProviderDefinition] = {
         task_types=['planning', 'execution', 'quick', 'general'],
     ),
     'groq': ProviderDefinition(
-        quota='7,000 RPD',
+        quota='published limit 1,000 RPD per model',
         description='fast fallback for agent work',
         env_var='GROQ_API_KEY',
         console_url='console.groq.com/keys',

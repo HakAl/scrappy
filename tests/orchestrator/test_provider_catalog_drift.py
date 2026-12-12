@@ -225,7 +225,6 @@ class TestKnownDrift:
     def test_unrouted_priority_models_pinned(self):
         assert CATALOG.unrouted_priority_model_ids() == {
             "cerebras/llama-3.3-70b",
-            "groq/llama-3.3-70b-versatile",
         }
 
     def test_selection_router_disagreements_pinned(self):
@@ -233,17 +232,40 @@ class TestKnownDrift:
 
         assert set(disagreements.keys()) == {"chat", "embed"}
         assert disagreements["chat"] == (
-            ("cerebras/llama-3.3-70b", "groq/llama-3.3-70b-versatile"),
-            ("gemini/gemini-2.5-flash", "groq/moonshotai/kimi-k2-instruct"),
+            ("cerebras/llama-3.3-70b", "groq/openai/gpt-oss-120b", "groq/openai/gpt-oss-20b"),
+            ("gemini/gemini-2.5-flash", "groq/openai/gpt-oss-120b", "groq/openai/gpt-oss-20b"),
         )
         assert disagreements["embed"] == (
-            ("groq/llama-3.1-8b-instant", "cerebras/llama3.1-8b"),
+            ("groq/openai/gpt-oss-20b", "cerebras/llama3.1-8b"),
             (
-                "groq/llama-3.1-8b-instant",
+                "groq/openai/gpt-oss-20b",
                 "cerebras/llama3.1-8b",
                 "sambanova/Meta-Llama-3.1-8B-Instruct",
             ),
         )
+
+
+class TestRetiredGroqModels:
+    """Groq shut these IDs down; no selectable surface may name them."""
+
+    def test_no_catalog_surface_names_a_retired_groq_model(self):
+        retired = {
+            "groq/llama-3.1-8b-instant",
+            "groq/llama-3.3-70b-versatile",
+            "groq/moonshotai/kimi-k2-instruct",
+        }
+        named = set(CATALOG.model_ids())
+        for selection_type in CATALOG.selection_types():
+            named.update(CATALOG.priority_model_ids(selection_type))
+        named.update(entry.model_id for entry in CATALOG.router_entries())
+        for chain in CATALOG.context_fallbacks():
+            named.update((chain.primary, *chain.fallbacks))
+        named.update(
+            CATALOG.validation_model_for(name)
+            for name in CATALOG.validation_providers()
+        )
+
+        assert named.isdisjoint(retired)
 
 
 class TestCatalogLookupBehavior:

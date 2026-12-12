@@ -34,7 +34,7 @@ Models are organized into two tiers with automatic selection based on task compl
 | Provider | Environment Variable | Models |
 |----------|---------------------|--------|
 | **Cerebras** | `CEREBRAS_API_KEY` | llama3.1-8b, llama-3.3-70b |
-| **Groq** | `GROQ_API_KEY` | llama-3.1-8b-instant, llama-3.3-70b-versatile |
+| **Groq** | `GROQ_API_KEY` | openai/gpt-oss-20b, openai/gpt-oss-120b |
 | **Gemini** | `GEMINI_API_KEY` | gemini-2.5-flash, gemini-2.0-flash |
 | **SambaNova** | `SAMBANOVA_API_KEY` | Meta-Llama-3.1-8B-Instruct |
 
@@ -106,7 +106,7 @@ LiteLLM Router handles failover automatically:
 | Provider | Daily Quota | Best For |
 |----------|------------|----------|
 | Cerebras | 14,400 RPD | Fast tier, highest quota |
-| Groq | 7,000 RPD | Fast and quality tiers |
+| Groq | published limit 1,000 RPD per model | Fast, chat and instruct tiers |
 | Gemini | varies | Quality tier, large context |
 | SambaNova | varies | Fast tier alternative |
 

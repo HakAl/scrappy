@@ -46,7 +46,7 @@ from tests.default_path_tripwire import TRIPWIRE_MESSAGE, armed_default_path_tri
 
 GROQ_KEY = "GROQ_API_KEY"
 CEREBRAS_KEY = "CEREBRAS_API_KEY"
-GROQ_CHAT_MODEL = "groq/llama-3.3-70b-versatile"
+GROQ_CHAT_MODEL = "groq/openai/gpt-oss-120b"
 
 
 class _UnstartedThread:
