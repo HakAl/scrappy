@@ -17,6 +17,7 @@ class HealthScope(Enum):
     """Scope applied when marking model health after a failure."""
 
     NONE = "none"
+    PER_REQUEST = "per_request"  # skip the model for this request only
     PER_MODEL = "per_model"
     PER_PROVIDER = "per_provider"
 
@@ -63,6 +64,7 @@ class FailureRecord:
 
 FAILURE_POLICIES: dict[FailureKind, FailurePolicy] = {
     FailureKind.RATE_LIMIT: FailurePolicy(True, HealthScope.PER_MODEL, 60.0),
+    FailureKind.REQUEST_TOO_LARGE: FailurePolicy(True, HealthScope.PER_REQUEST, 0.0),
     FailureKind.AUTH: FailurePolicy(True, HealthScope.PER_PROVIDER, 3600.0),
     FailureKind.PAYMENT_REQUIRED: FailurePolicy(True, HealthScope.PER_PROVIDER, 3600.0),
     FailureKind.NETWORK: FailurePolicy(True, HealthScope.PER_PROVIDER, 120.0),

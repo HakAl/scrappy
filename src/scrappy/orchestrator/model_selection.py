@@ -661,7 +661,7 @@ class ModelSelectionService:
         The stored health state carries the clamped value, not the raw one.
         """
         policy = get_failure_policy(kind)
-        if policy.scope == HealthScope.NONE:
+        if policy.scope in (HealthScope.NONE, HealthScope.PER_REQUEST):
             return
 
         clamped = clamp_retry_after(retry_after)

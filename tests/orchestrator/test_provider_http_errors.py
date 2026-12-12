@@ -1,0 +1,401 @@
+"""Provider HTTP errors, through LiteLLM's real conversion, to what Scrappy does.
+
+A loopback server plays the provider, so LiteLLM builds its own exceptions from
+real responses. The same status and code is sent with more than one error.type,
+because LiteLLM picks its exception from that field.
+"""
+
+import json
+import socket
+import threading
+from dataclasses import dataclass, field
+from functools import partial
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+from unittest.mock import Mock
+
+import httpx
+import litellm
+import pytest
+
+from scrappy.graph.agent import create_agent_runner
+from scrappy.graph.run_context import AgentRunContext
+from scrappy.graph.state import AgentState
+from scrappy.graph.tools import ToolAdapter
+from scrappy.infrastructure.exceptions import FailureKind, ProviderError
+from scrappy.orchestrator import litellm_service
+from scrappy.orchestrator.litellm_service import LiteLLMService
+from scrappy.orchestrator.model_selection import ModelSelectionService
+from scrappy.orchestrator.provider_error_classification import (
+    LiteLLMErrorRule,
+    classify_litellm_error,
+    extract_provider_response,
+)
+from tests.helpers import MockApiKeyService
+from tests.orchestrator.test_core_model_fallback import make_orchestrator
+
+GROQ_120B = "groq/openai/gpt-oss-120b"
+GROQ_20B = "groq/openai/gpt-oss-20b"
+CEREBRAS = "cerebras/gpt-oss-120b"
+GEMINI = "gemini/gemini-2.5-flash"
+TYPES = ["invalid_request_error", "tokens"]
+TOO_LARGE = "Request too large for model. Limit 8000, requested 10446."
+B120, B20 = "openai/gpt-oss-120b", "openai/gpt-oss-20b"
+ANSWER = (
+    'data: {"id":"1","object":"chat.completion.chunk","created":1,"model":"m",'
+    '"choices":[{"index":0,"delta":{"role":"assistant","content":"the answer"},'
+    '"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
+)
+
+
+@dataclass
+class Provider:
+    """The replies to send, per model or by default, and the models that were called."""
+
+    status: int = 500
+    body: str = ""
+    models: list[str] = field(default_factory=list)
+    replies: dict[str, tuple[int, str]] = field(default_factory=dict)
+
+    def fails_with(self, status, message, code=None, kind="invalid_request_error"):
+        self.status, self.body = error_reply(status, message, code, kind)
+
+
+def handler_for(provider):
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def do_POST(self):
+            sent = self.rfile.read(int(self.headers["content-length"]))
+            model = json.loads(sent).get("model", "gemini")
+            provider.models.append(model)
+            status, text = provider.replies.get(model, (provider.status, provider.body))
+            body = text.encode()
+            self.send_response(status)
+            self.send_header(
+                "content-type",
+                "text/event-stream" if status == 200 else "application/json",
+            )
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    return Handler
+
+
+def error_reply(status, message, code=None, kind="invalid_request_error"):
+    return status, json.dumps(
+        {"error": {"message": message, "type": kind, "code": code}}
+    )
+
+
+@pytest.fixture
+def provider(monkeypatch):
+    real_connect = socket.socket.connect
+
+    def loopback_only(sock, address):
+        if sock.family != socket.AF_UNIX and address[0] not in ("127.0.0.1", "::1"):
+            raise AssertionError(f"test tried to reach {address}")
+        return real_connect(sock, address)
+
+    monkeypatch.setattr(socket.socket, "connect", loopback_only)
+    # LiteLLM's first call downloads this tokenizer unless it is pointed at its own copy.
+    monkeypatch.setenv("TIKTOKEN_CACHE_DIR", str(
+        Path(litellm.__file__).parent / "litellm_core_utils" / "tokenizers"
+    ))
+    fake = Provider()
+    server = HTTPServer(("127.0.0.1", 0), handler_for(fake))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    monkeypatch.setattr(
+        litellm, "completion",
+        partial(
+            litellm.completion,
+            api_base=f"http://127.0.0.1:{server.server_port}", max_retries=0,
+        ),
+    )
+    monkeypatch.setattr(litellm_service, "PROVIDER_THROTTLE_DELAYS", {})
+    monkeypatch.setattr(litellm_service, "DEFAULT_THROTTLE_DELAY", 0)
+    yield fake
+    server.shutdown()
+    server.server_close()
+    thread.join()
+
+
+def make_service():
+    service = LiteLLMService(
+        router=Mock(),
+        output=Mock(),
+        api_key_service=MockApiKeyService(keys={
+            "GROQ_API_KEY": "k", "CEREBRAS_API_KEY": "k", "GEMINI_API_KEY": "k",
+        }),
+    )
+    assert service.configure()
+    return service
+
+
+def failure(model):
+    with pytest.raises(ProviderError) as caught:
+        list(make_service().stream_completion_direct(
+            model, [{"role": "user", "content": "hi"}]
+        ))
+    return caught.value
+
+
+@pytest.mark.parametrize("kind", TYPES)
+@pytest.mark.parametrize("model", [GROQ_120B, CEREBRAS, GEMINI])
+@pytest.mark.parametrize("status, code, message, expected", [
+    (400, "model_decommissioned", "It has been decommissioned.", FailureKind.DEPRECATED),
+    (404, "model_not_found", "It does not exist.", FailureKind.DEPRECATED),
+    (400, "unsupported_value", "Tool schema rejected for this model.", FailureKind.UNKNOWN),
+    (401, "invalid_api_key", "Invalid API Key", FailureKind.AUTH),
+    (413, "rate_limit_exceeded", TOO_LARGE, FailureKind.REQUEST_TOO_LARGE),
+    (413, None, "Request Entity Too Large", FailureKind.REQUEST_TOO_LARGE),
+    (429, "rate_limit_exceeded", "Slow down.", FailureKind.RATE_LIMIT),
+    (429, "insufficient_quota", "Slow down.", FailureKind.PAYMENT_REQUIRED),
+    (500, None, "Internal error", FailureKind.SERVER_ERROR),
+    (503, None, "Come back later", FailureKind.SERVER_ERROR),
+])
+def test_status_and_code_decide_the_failure(
+    provider, model, status, code, message, expected, kind
+):
+    provider.fails_with(status, message, code, kind)
+
+    assert failure(model).failure_kind is expected
+
+
+@pytest.mark.parametrize("status, message, expected", [
+    (404, "models/x is not found for API version v1beta", FailureKind.DEPRECATED),
+    (400, "API key not valid. Please pass a valid API key.", FailureKind.AUTH),
+    (429, "You exceeded your current quota, check your plan and billing details.",
+     FailureKind.RATE_LIMIT),
+])
+def test_google_error_shape(provider, status, message, expected):
+    """Google sends a numeric code and a status name instead of a code string."""
+    provider.status = status
+    provider.body = json.dumps(
+        {"error": {"code": status, "message": message, "status": "SOME_STATUS"}}
+    )
+
+    assert failure(GEMINI).failure_kind is expected
+
+
+@pytest.mark.parametrize("body", ["<html>too large</html>", "[]", '{"error": "big"}'])
+def test_status_is_enough_when_the_body_has_no_error_object(provider, body):
+    provider.status, provider.body = 413, body
+
+    assert failure(GROQ_120B).failure_kind is FailureKind.REQUEST_TOO_LARGE
+
+
+def test_response_from_an_earlier_request_is_not_used(provider):
+    """Escalation retries inside an except block, which chains the two errors."""
+    provider.fails_with(401, "Invalid API Key", "invalid_api_key")
+    with pytest.raises(litellm.APIConnectionError) as caught:
+        try:
+            litellm.completion(
+                model=GROQ_120B, api_key="k", messages=[{"role": "user", "content": "hi"}]
+            )
+        except Exception:
+            raise litellm.APIConnectionError("dropped", llm_provider="groq", model=GROQ_120B)
+
+    assert classify_litellm_error(caught.value) is LiteLLMErrorRule.CONNECTION
+
+
+class FakeError(Exception):
+    def __init__(self, status=None, body="", code="invalid_api_key"):
+        super().__init__("boom")
+        if status is not None:
+            text = body or json.dumps({"error": {"message": "m", "code": code}})
+            self.response = httpx.Response(status, text=text)
+
+
+def chained(error, *, cause=None, context=None, suppress=False):
+    error.__context__ = context
+    if cause is not None:
+        error.__cause__ = cause
+    error.__suppress_context__ = suppress or cause is not None
+    return error
+
+
+def test_explicit_cause_is_read_before_context():
+    error = chained(FakeError(), cause=FakeError(413), context=FakeError(401))
+
+    assert extract_provider_response(error).status == 413
+
+
+def test_suppressed_context_is_not_read():
+    error = chained(FakeError(), context=FakeError(401), suppress=True)
+
+    assert extract_provider_response(error) is None
+
+
+def test_cyclic_chain_ends():
+    first, second = FakeError(), FakeError()
+    chained(first, context=second)
+    chained(second, context=first)
+
+    assert extract_provider_response(first) is None
+
+
+@pytest.mark.parametrize("response", [
+    httpx.Response(413), httpx.Response(413, text="  "), httpx.Response(200, text="{}"),
+])
+def test_response_without_a_failure_body_falls_back_to_text(response):
+    error = FakeError()
+    error.response = response
+
+    assert extract_provider_response(error) is None
+    assert classify_litellm_error(error) is LiteLLMErrorRule.UNKNOWN
+
+
+@pytest.mark.parametrize("code", ["model_not_found", "model_decommissioned"])
+@pytest.mark.parametrize("status, expected", [
+    (401, LiteLLMErrorRule.AUTH),
+    (402, LiteLLMErrorRule.PAYMENT),
+    (413, LiteLLMErrorRule.REQUEST_TOO_LARGE),
+    (429, LiteLLMErrorRule.RATE_LIMIT),
+    (500, LiteLLMErrorRule.SERVER_ERROR),
+    (503, LiteLLMErrorRule.SERVICE_UNAVAILABLE),
+])
+def test_specific_status_wins_over_a_retired_model_code(status, expected, code):
+    assert classify_litellm_error(FakeError(status, code=code)) is expected
+
+
+@pytest.mark.parametrize("status, expected", [
+    (401, LiteLLMErrorRule.AUTH),
+    (413, LiteLLMErrorRule.REQUEST_TOO_LARGE),
+    (408, LiteLLMErrorRule.PAYMENT),
+    (429, LiteLLMErrorRule.PAYMENT),
+    (500, LiteLLMErrorRule.SERVER_ERROR),
+])
+def test_quota_code_means_billing_unless_the_status_rules_it_out(status, expected):
+    error = FakeError(status, code="insufficient_quota")
+
+    assert classify_litellm_error(error) is expected
+
+
+def run_chat(tmp_path, models=(GROQ_120B, GROQ_20B), tier="chat", selector=None):
+    selector = selector or ModelSelectionService(configured_models=set(models))
+    orchestrator = make_orchestrator(
+        llm_service=make_service(), model_selector=selector, delegation_manager=Mock(),
+    )
+    graph, _ = create_agent_runner(
+        orchestrator, ToolAdapter.create_default(),
+        run_mypy_check=False, enable_hitl=False,
+    )
+    state = AgentState.create_initial("hi", str(tmp_path)).model_copy(
+        update={"current_tier": tier}
+    )
+    result = graph.invoke(state, {
+        "configurable": {"thread_id": "t", "run_context": AgentRunContext()},
+        "recursion_limit": 60,
+    })
+    return result, selector
+
+
+@pytest.mark.parametrize("kind", TYPES)
+@pytest.mark.parametrize("status, code, message, calls", [
+    (400, "model_decommissioned", "It has been decommissioned.", [B120, B20]),
+    (401, "invalid_api_key", "Invalid API Key", [B120]),
+    (413, "rate_limit_exceeded", TOO_LARGE, [B120, B20]),
+])
+def test_chat_turn_calls_each_model_at_most_once(
+    provider, tmp_path, status, code, message, calls, kind
+):
+    """Gemini has a key too, but chat may not send the conversation there."""
+    provider.fails_with(status, message, code, kind)
+
+    run_chat(tmp_path, models=(GROQ_120B, GROQ_20B, GEMINI))
+
+    assert provider.models == calls
+
+
+@pytest.mark.parametrize("kind", TYPES)
+def test_rejected_request_does_not_retire_the_model(provider, tmp_path, kind):
+    provider.fails_with(400, "Tool schema rejected for this model.", "unsupported_value", kind)
+
+    _, selector = run_chat(tmp_path)
+
+    assert selector.is_available(GROQ_120B)
+    assert set(provider.models) == {B120}
+
+
+@pytest.mark.parametrize("kind", TYPES)
+def test_too_large_everywhere_says_so_and_the_next_turn_works(provider, tmp_path, kind):
+    provider.fails_with(413, TOO_LARGE, "rate_limit_exceeded", kind)
+
+    result, selector = run_chat(tmp_path)
+
+    assert result["last_error"] == "Request is too large for groq"
+    assert "Waiting will not help" in result["error_suggestion"]
+
+    provider.models.clear()
+    provider.replies = {B120: (200, ANSWER)}
+    result, _ = run_chat(tmp_path, selector=selector)
+
+    assert provider.models == [B120]
+    assert result["messages"][-1]["content"] == "the answer"
+
+
+def test_second_model_answers_what_the_first_found_too_large(provider, tmp_path):
+    provider.replies = {
+        B120: error_reply(413, TOO_LARGE, "rate_limit_exceeded"),
+        B20: (200, ANSWER),
+    }
+
+    result, selector = run_chat(tmp_path)
+    run_chat(tmp_path, selector=selector)
+
+    assert result["messages"][-1]["content"] == "the answer"
+    assert provider.models == [B120, B20, B120, B20]
+
+
+def test_too_large_for_groq_is_still_offered_to_gemini_in_the_agent_tier(
+    provider, tmp_path
+):
+    provider.fails_with(413, TOO_LARGE, "rate_limit_exceeded")
+
+    run_chat(tmp_path, models=(GROQ_120B, GEMINI), tier="instruct")
+
+    assert provider.models == [B120, "gemini"]
+
+
+SECRET = "PRIVATE-MARKER"
+LEAKY_413 = error_reply(
+    413, f"Too large: {SECRET} \x1b[31m\x07\r\n" + SECRET * 500, "rate_limit_exceeded"
+)
+OTHERS = {
+    "limited": (error_reply(429, "Slow down.", "rate_limit_exceeded"), "rate_limit"),
+    "bad-key": (error_reply(401, "Invalid API Key", "invalid_api_key"), "auth"),
+    "retired": (error_reply(404, "It does not exist.", "model_not_found"), "deprecated"),
+}
+
+
+def test_provider_text_for_a_too_large_request_is_not_shown(provider, tmp_path):
+    provider.status, provider.body = LEAKY_413
+
+    result, _ = run_chat(tmp_path)
+
+    assert result["last_error"] == "Request is too large for groq"
+    assert SECRET not in repr(result)
+
+
+@pytest.mark.parametrize("too_large_first", [True, False])
+@pytest.mark.parametrize("other", list(OTHERS))
+def test_mixed_failures_report_the_other_cause_without_provider_text(
+    provider, tmp_path, other, too_large_first
+):
+    reply, kind = OTHERS[other]
+    first, second = (LEAKY_413, reply) if too_large_first else (reply, LEAKY_413)
+    provider.replies = {B120: first, B20: second}
+
+    result, _ = run_chat(tmp_path)
+
+    assert result["last_error"] == "No chat models are currently available."
+    assert f"groq: {kind}" in result["error_suggestion"]
+    assert ("Wait" in result["error_suggestion"]) is (other == "limited")
+    assert SECRET not in repr(result)
+    assert len(provider.models) <= 4
+    if other == "bad-key" and not too_large_first:
+        assert provider.models == [B120]

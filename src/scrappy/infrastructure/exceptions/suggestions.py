@@ -25,6 +25,10 @@ RATE_LIMIT_FALLBACK_SUGGESTION = (
     "Wait a few seconds before retrying, or try a different provider."
 )
 
+REQUEST_TOO_LARGE_SUGGESTION = (
+    "Waiting will not help. Send a shorter message or start a new conversation."
+)
+
 PROVIDER_NOT_FOUND_TEMPLATE = "Available providers: {providers}"
 
 ROUTER_GROUP_NO_WINDOW_SUGGESTION = (

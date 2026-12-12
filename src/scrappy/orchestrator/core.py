@@ -314,6 +314,12 @@ class AgentOrchestrator:
             combined_summary = _merge_failure_summaries(
                 error.failure_summary, failure_summary or {},
             )
+            if failure_kind == FailureKind.REQUEST_TOO_LARGE and all(
+                record.kind == FailureKind.REQUEST_TOO_LARGE
+                for record in combined_summary.values()
+            ):
+                # Nothing is unavailable; the caller raises the size error.
+                return None
             raise AllModelsRateLimitedError(
                 str(error),
                 failure_summary=combined_summary,
