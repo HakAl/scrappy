@@ -127,13 +127,13 @@ class TestShouldEscalateTier:
         )
         assert result is False
 
-    def test_escalate_chat_to_instruct(self):
-        """Should escalate from chat to instruct after threshold."""
+    def test_chat_does_not_escalate(self):
+        """Chat must not reach instruct, which can select other providers."""
         result = should_escalate_tier(
-            error_count=ERROR_ESCALATION_THRESHOLD,
+            error_count=ERROR_ESCALATION_THRESHOLD + 1,
             current_tier="chat",
         )
-        assert result is True
+        assert result is False
 
     def test_escalate_above_threshold(self):
         """Should escalate above threshold."""

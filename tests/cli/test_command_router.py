@@ -26,6 +26,8 @@ from tests.cli.helpers import MockApiKeyConfigService
 FAST_MODEL = "groq/llama-3.1-8b-instant"
 CHAT_MODEL = "groq/llama-3.3-70b-versatile"
 INSTRUCT_MODEL = "cerebras/gpt-oss-120b"
+GEMINI_MODEL = "gemini/gemini-2.5-flash"
+SAMBANOVA_MODEL = "sambanova/Meta-Llama-3.1-8B-Instruct"
 
 
 def make_selection_service(
@@ -758,6 +760,29 @@ class TestModelCommandCopyPins:
         output = mock_io.get_output()
         for line in expected_lines:
             assert line in output
+
+    @pytest.mark.parametrize("arg", ["chat", "quality"])
+    def test_model_chat_shows_gemini_when_it_is_the_only_provider(
+        self, router, mock_io, arg
+    ):
+        router.model_selection = ModelSelectionService({GEMINI_MODEL})
+
+        router._handle_model(arg)
+
+        assert f"  Using: {GEMINI_MODEL}\n" in mock_io.get_output()
+
+    @pytest.mark.parametrize("arg", ["chat", "quality"])
+    def test_model_chat_warns_when_a_second_key_cannot_serve_chat(
+        self, router, mock_io, arg
+    ):
+        router.model_selection = ModelSelectionService({GEMINI_MODEL, SAMBANOVA_MODEL})
+
+        router._handle_model(arg)
+
+        output = mock_io.get_output()
+        assert "Using:" not in output
+        assert "Warning: Could not determine model" in output
+        assert "/setup" in output
 
     def test_model_unknown_arg_usage_copy(self, router, mock_io):
         """Unknown argument shows the current tier and the usage line."""

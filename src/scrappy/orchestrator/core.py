@@ -1321,7 +1321,10 @@ class AgentOrchestrator:
         model = self._select_initial_model(selection_type, model, min_context)
 
         if model is None:
-            raise ValueError(f"No model available for {selection_type.value}")
+            raise ValueError(
+                f"No {selection_type.value} model is available for the configured "
+                f"provider keys. Run /setup to add another provider."
+            )
 
         def stream_attempt(attempt_model: str) -> Iterator[StreamChunk]:
             yield from llm_service.stream_completion_direct(

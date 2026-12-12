@@ -23,7 +23,7 @@ from scrappy.infrastructure.persistence.json_persistence import JSONPersistence
 from scrappy.orchestrator.core import AgentOrchestrator
 from scrappy.orchestrator.factory import OrchestratorFactory
 from scrappy.orchestrator.litellm_service import LiteLLMService
-from scrappy.orchestrator.model_selection import ModelSelectionService
+from scrappy.orchestrator.model_selection import ModelSelectionService, ModelSelectionType
 from scrappy.orchestrator.output import NullOutput
 from tests.cli.helpers import MockApiKeyConfigService
 from tests.default_path_tripwire import armed_default_path_tripwire
@@ -32,6 +32,10 @@ GROQ_CHAT_MODEL = "groq/llama-3.3-70b-versatile"
 CEREBRAS_CHAT_MODEL = "cerebras/llama-3.3-70b"
 GROQ_KEY = "GROQ_API_KEY"
 CEREBRAS_KEY = "CEREBRAS_API_KEY"
+GEMINI_KEY = "GEMINI_API_KEY"
+SAMBANOVA_KEY = "SAMBANOVA_API_KEY"
+GEMINI_MODEL = "gemini/gemini-2.5-flash"
+SAMBANOVA_MODEL = "sambanova/Meta-Llama-3.1-8B-Instruct"
 
 # Every component the all-components-provided branch checks for truthiness.
 # llm_service and model_selector are deliberately NOT among them.
@@ -191,3 +195,42 @@ class TestRefreshReadsCurrentDiskState:
 
         assert selector.is_configured(CEREBRAS_CHAT_MODEL)
         assert selector.is_configured(GROQ_CHAT_MODEL)
+
+
+class TestSoleProviderChatFollowsConfiguredKeys:
+    """Chat uses Gemini only while no other provider has a key (scrappy-dmtm)."""
+
+    def test_factory_counts_a_key_that_cannot_serve_chat(
+        self, tripwire, tmp_path, monkeypatch
+    ):
+        monkeypatch.delenv("SCRAPPY_MOCK_LLM", raising=False)
+
+        def chat_models(*names: str) -> list[str]:
+            selector = OrchestratorFactory(
+                api_key_service=MockApiKeyConfigService(dict.fromkeys(names, "k")),
+                path_provider=TempPathProvider(tmp_path),
+            ).create_model_selector()
+            assert selector.is_configured(SAMBANOVA_MODEL) == (SAMBANOVA_KEY in names)
+            return selector.get_models_for_type(ModelSelectionType.CHAT)
+
+        assert chat_models(GEMINI_KEY) == [GEMINI_MODEL]
+        assert chat_models(GEMINI_KEY, SAMBANOVA_KEY) == []
+
+    def test_refresh_counts_a_key_that_cannot_serve_chat(self, tripwire, tmp_path):
+        keys = MockApiKeyConfigService({GEMINI_KEY: "k"})
+        selector = ModelSelectionService(set())
+        orchestrator = AgentOrchestrator(
+            llm_service=None,
+            model_selector=selector,
+            api_key_service=keys,
+            path_provider=TempPathProvider(tmp_path / "provider"),
+            **{name: MagicMock() for name in _GUARDED_COMPONENTS},
+        )
+
+        orchestrator.refresh_provider_configuration()
+        assert selector.get_models_for_type(ModelSelectionType.CHAT) == [GEMINI_MODEL]
+
+        keys.keys[SAMBANOVA_KEY] = "k"
+        orchestrator.refresh_provider_configuration()
+        assert selector.is_configured(SAMBANOVA_MODEL)
+        assert selector.get_models_for_type(ModelSelectionType.CHAT) == []

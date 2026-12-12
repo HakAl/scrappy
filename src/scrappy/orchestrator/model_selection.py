@@ -625,6 +625,10 @@ class ModelSelectionService:
         Only returns models that have API keys configured.
         Does NOT filter by rate limit status.
 
+        If no chat model is configured and only one provider has a key, chat
+        uses that provider's instruct models. Any key for a second provider
+        turns this off, even when that provider cannot serve chat.
+
         Args:
             selection_type: What kind of model is needed
 
@@ -633,7 +637,15 @@ class ModelSelectionService:
         """
         priorities = self._priorities.get(selection_type, [])
         configured = self._configured_snapshot()
-        return [m for m in priorities if m in configured]
+        models = [m for m in priorities if m in configured]
+        if models or selection_type != ModelSelectionType.CHAT:
+            return models
+
+        providers = {m.split("/", 1)[0] for m in configured}
+        if len(providers) != 1:
+            return []
+        instruct = self._priorities.get(ModelSelectionType.INSTRUCT, [])
+        return [m for m in instruct if m in configured]
 
     def mark_unhealthy(
         self,

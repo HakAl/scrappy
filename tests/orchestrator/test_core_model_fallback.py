@@ -8,6 +8,7 @@ import pytest
 from scrappy.infrastructure.exceptions import FailureKind, ProviderExecutionError, RateLimitError
 from scrappy.orchestrator import core as core_module
 from scrappy.orchestrator.core import AgentOrchestrator
+from scrappy.orchestrator.delegation import DelegationManager
 from scrappy.orchestrator.fallback_metrics import provider_fallback_metrics
 from scrappy.orchestrator.failure_policy import SHOULD_RETRY_KINDS
 from scrappy.orchestrator.model_selection import (
@@ -26,6 +27,8 @@ FALLBACK_MODEL = "groq/moonshotai/kimi-k2-instruct"
 CHAT_8K_MODEL = "cerebras/llama-3.3-70b"
 CHAT_32K_MODEL = "groq/llama-3.3-70b-versatile"
 FAST_128K_MODEL = "groq/llama-3.1-8b-instant"
+GEMINI_MODEL = "gemini/gemini-2.5-flash"
+SAMBANOVA_MODEL = "sambanova/Meta-Llama-3.1-8B-Instruct"
 
 
 def make_orchestrator(
@@ -1689,3 +1692,53 @@ def test_s2_t14_stream_default_retry_matches_live_wait(waits):
     assert set(error.failure_summary) == {PRIMARY_MODEL, FALLBACK_MODEL}
     for model, wait in zip((PRIMARY_MODEL, FALLBACK_MODEL), waits):
         assert error.failure_summary[model].retry_after == (60 if wait is None else 120)
+
+
+def _delegate_chat_recipients(configured: set[str]) -> list[str]:
+    """Models the LLM service is asked for by delegate(CHAT), with a real manager."""
+    llm_service = Mock()
+    llm_service.completion_sync.side_effect = lambda model, **kwargs: (
+        LLMResponse(content="ok", model=model, provider=model.split("/", 1)[0]),
+        {},
+    )
+    augmenter = Mock()
+    augmenter.augment.side_effect = lambda prompt, use_context=None: prompt
+    orchestrator = make_orchestrator(
+        llm_service=llm_service,
+        model_selector=ModelSelectionService(configured),
+        delegation_manager=DelegationManager(
+            llm_service=llm_service,
+            cache=Mock(),
+            output=Mock(),
+            prompt_augmenter=augmenter,
+            batch_scheduler=Mock(),
+        ),
+    )
+    try:
+        orchestrator.delegate(
+            prompt="private",
+            selection_type=ModelSelectionType.CHAT,
+            use_cache=False,
+            use_context=False,
+        )
+    except (ValueError, SelectionExhaustedError):
+        pass
+    return [c.kwargs["model"] for c in llm_service.completion_sync.call_args_list]
+
+
+@pytest.mark.parametrize(
+    "configured, recipients",
+    [
+        ({GEMINI_MODEL}, [GEMINI_MODEL]),
+        ({GEMINI_MODEL, SAMBANOVA_MODEL}, [GEMINI_MODEL]),
+        ({GEMINI_MODEL, CHAT_8K_MODEL}, []),
+    ],
+    ids=["gemini", "gemini-sambanova", "gemini-cerebras"],
+)
+def test_delegate_chat_recipients(configured: set[str], recipients: list[str]) -> None:
+    """Records what delegate() does today; it is not the graph chat policy.
+
+    With SambaNova + Gemini, graph chat refuses but delegate() picks Gemini by
+    context size after chat selection finds no model (scrappy-dd1l).
+    """
+    assert _delegate_chat_recipients(configured) == recipients
