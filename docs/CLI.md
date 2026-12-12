@@ -89,7 +89,7 @@ When in interactive mode, use slash commands:
 |---------|-------------|
 | `/setup` | Configure API keys via interactive wizard |
 | `/models [filter]` | List available models (filter: fast, chat, instruct, or provider name) |
-| `/model [mode]` | Show or switch mode (fast/chat/instruct) |
+| `/model [tier]` | Show or set the session default tier (fast/chat/instruct). Does not change chat or `/agent` |
 | `/status` | Show system status and configured providers |
 | `/usage` | Show usage statistics |
 | `/limits` | Show rate limit usage |
@@ -98,9 +98,9 @@ When in interactive mode, use slash commands:
 
 | Tier | Description |
 |------|-------------|
-| `fast` | 8B models, high throughput |
-| `chat` | 70B models, conversation |
-| `instruct` | Instruction-tuned models for agent/tools |
+| `fast` | Quick responses, high throughput |
+| `chat` | Conversation. Ordinary chat always uses this tier |
+| `instruct` | Agent and tool use. `/agent` always uses this tier |
 
 ### Context Management
 
@@ -307,7 +307,7 @@ Context: Not explored (use /context to explore)
 ```
 Error: Rate limit exceeded
 ```
-- Switch to fast mode with `/model fast` or wait for quota reset
+- Wait for the limit to reset. Check chat-capable providers with `/setup`. `/model` does not change the model used for chat.
 
 ### Debug Mode
 

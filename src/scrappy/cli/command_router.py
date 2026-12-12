@@ -167,17 +167,15 @@ class CommandRouter:
         return True
 
     def _handle_model(self, args: str) -> bool:
-        """Handle /model command to set model tier.
+        """Handle /model command to set or show the session default tier.
 
-        Model Tiers:
-        - fast: 8B models, speed priority
-        - chat: 70B models, conversation (default tier CHAT for backwards compat)
-        - instruct: Instruction-tuned models for agent/tools (default tier CHAT)
+        The default applies only to requests that name no tier and no provider.
+        Chat and /agent name their own tier, so this does not change them.
         """
         io = self.io
         arg = args.strip().lower()
 
-        # Map tier names to (display selection type, session default type).
+        # Map argument to (previewed type, stored session default).
         # "instruct" deliberately keeps the CHAT default, mirroring the old
         # instruct-maps-to-quality_mode=True behavior.
         tier_map = {
@@ -188,40 +186,31 @@ class CommandRouter:
             "quality": (ModelSelectionType.CHAT, ModelSelectionType.CHAT),
         }
 
-        tier_descriptions = {
-            "fast": "8B models, high throughput",
-            "chat": "70B models, conversation",
-            "instruct": "Instruction-tuned models (agent/tools)",
-        }
-
         if arg in tier_map:
-            selection_type, default_type = tier_map[arg]
+            preview_type, default_type = tier_map[arg]
             self.model_selection.set_default_type(default_type)
-            # Get actual model being used for feedback
-            try:
-                model_id = self.model_selection.select(selection_type)
-                io.secho(f"Switched to {arg.upper()} tier", fg=io.theme.success, bold=True)
-                io.echo(f"  Using: {model_id}")
-                io.echo(f"  {tier_descriptions.get(arg, '')}")
-            except Exception as e:
-                io.secho(f"Switched to {arg.upper()} tier", fg=io.theme.success)
-                io.secho(f"  Warning: Could not determine model - {e}", fg=io.theme.warning)
-        else:
-            # Show current mode
-            default_type = self.model_selection.get_default_type()
-            mode = "CHAT" if default_type == ModelSelectionType.CHAT else "FAST"
-            selection_type = (
-                ModelSelectionType.CHAT
-                if default_type == ModelSelectionType.CHAT
-                else ModelSelectionType.FAST
+            io.secho(
+                f"Session default tier set to {default_type.value.upper()}",
+                fg=io.theme.success,
+                bold=True,
             )
-            try:
-                model_id = self.model_selection.select(selection_type)
-                io.echo(f"Current tier: {io.style(mode, fg=io.theme.success, bold=True)}")
-                io.echo(f"  Using: {model_id}")
-            except Exception as e:
-                io.echo(f"Current tier: {io.style(mode, fg=io.theme.success, bold=True)}")
-                io.secho(f"  Warning: Could not determine model - {e}", fg=io.theme.warning)
+        else:
+            preview_type = self.model_selection.get_default_type()
+            mode = io.style(preview_type.value.upper(), fg=io.theme.success, bold=True)
+            io.echo(f"Session default tier: {mode}")
+
+        try:
+            model_id = self.model_selection.select(preview_type)
+            io.echo(f"  Preview ({preview_type.value}): {model_id}")
+        except Exception as e:
+            io.secho(f"  Warning: Could not determine model - {e}", fg=io.theme.warning)
+
+        if arg == "instruct":
+            io.echo("  /model instruct only previews the instruct tier. It stores CHAT.")
+        io.echo("  Chat always uses the chat tier and /agent always uses the instruct tier.")
+        io.echo("  /model does not change either one. A preview may not be the model they use.")
+
+        if arg not in tier_map:
             io.echo()
             io.echo("Usage: /model fast | /model chat | /model instruct")
         return True
