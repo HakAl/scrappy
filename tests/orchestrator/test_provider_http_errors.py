@@ -7,6 +7,7 @@ because LiteLLM picks its exception from that field.
 
 import json
 import socket
+import sys
 import threading
 from dataclasses import dataclass, field
 from functools import partial
@@ -96,7 +97,15 @@ def provider(monkeypatch):
 
     def loopback_only(sock, address):
         local_socket = sock.family == getattr(socket, "AF_UNIX", None)
-        if not local_socket and address[0] not in ("127.0.0.1", "::1"):
+        if local_socket:
+            target = "local"
+        elif address[0] in ("127.0.0.1", "::1"):
+            target = "loopback"
+        else:
+            target = "rejected"
+        family = getattr(sock.family, "name", "other")
+        sys.stderr.write(f"guard connect family={family} target={target}\n")
+        if target == "rejected":
             raise AssertionError(f"test tried to reach {address}")
         return real_connect(sock, address)
 
@@ -141,7 +150,35 @@ def failure(model):
         list(make_service().stream_completion_direct(
             model, [{"role": "user", "content": "hi"}]
         ))
-    return caught.value
+    error = caught.value
+    raw = getattr(error, "original_error", None) or error.__cause__
+    if raw is not None:
+        sys.stderr.write(f"raw chain: {chain_summary(raw)}\n")
+    return error
+
+
+def chain_summary(error):
+    """Name each exception in a chain by class, errno and raising function only.
+
+    No messages, arguments or paths are printed, so the summary is safe in
+    public CI logs and still tells a refused connection from a guard rejection
+    or a failure inside LiteLLM before any request.
+    """
+    parts, seen = [], set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        part = f"{type(error).__module__}.{type(error).__qualname__}"
+        if isinstance(error, OSError) and error.errno is not None:
+            part += f" errno={error.errno}"
+        frame = error.__traceback__
+        while frame is not None and frame.tb_next is not None:
+            frame = frame.tb_next
+        if frame is not None:
+            code = frame.tb_frame.f_code
+            part += f" in {frame.tb_frame.f_globals.get('__name__')}.{code.co_name}"
+        parts.append(part)
+        error = error.__cause__ or error.__context__
+    return " <- ".join(parts)
 
 
 @pytest.mark.parametrize("kind", TYPES)
