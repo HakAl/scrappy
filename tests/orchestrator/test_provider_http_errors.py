@@ -5,6 +5,7 @@ real responses. The same status and code is sent with more than one error.type,
 because LiteLLM picks its exception from that field.
 """
 
+import hashlib
 import json
 import socket
 import sys
@@ -91,8 +92,35 @@ def error_reply(status, message, code=None, kind="invalid_request_error"):
     )
 
 
+# tiktoken names its cache file for cl100k_base by the SHA-1 of this URL and
+# rejects content that does not match this SHA-256 (tiktoken_ext.openai_public).
+CL100K_URL = "https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken"
+CL100K_SHA256 = "223921b76ee99bde995b7ff738513eef100fb51d18c93597a113bcffe865b2a7"
+
+
+@pytest.fixture(scope="session")
+def tokenizer_cache(tmp_path_factory):
+    """A private tiktoken cache holding the cl100k_base file LiteLLM ships.
+
+    LiteLLM counts tokens with this file. If its cache misses, tiktoken
+    downloads the file, which the network guard rejects. The copy is checked
+    against tiktoken's hash, so the tests use the real tokenizer data, never
+    download it, and never write to the installed package.
+    """
+    name = hashlib.sha1(CL100K_URL.encode()).hexdigest()
+    bundled = Path(litellm.__file__).parent / "litellm_core_utils" / "tokenizers" / name
+    assert bundled.is_file(), "LiteLLM no longer ships cl100k_base"
+    data = bundled.read_bytes()
+    assert hashlib.sha256(data).hexdigest() == CL100K_SHA256, (
+        "LiteLLM's cl100k_base file does not match tiktoken's hash"
+    )
+    cache = tmp_path_factory.mktemp("tiktoken")
+    (cache / name).write_bytes(data)
+    return cache
+
+
 @pytest.fixture
-def provider(monkeypatch):
+def provider(monkeypatch, tokenizer_cache):
     real_connect = socket.socket.connect
 
     def loopback_only(sock, address):
@@ -110,10 +138,10 @@ def provider(monkeypatch):
         return real_connect(sock, address)
 
     monkeypatch.setattr(socket.socket, "connect", loopback_only)
-    # LiteLLM's first call downloads this tokenizer unless it is pointed at its own copy.
-    monkeypatch.setenv("TIKTOKEN_CACHE_DIR", str(
-        Path(litellm.__file__).parent / "litellm_core_utils" / "tokenizers"
-    ))
+    # LiteLLM sets TIKTOKEN_CACHE_DIR itself when it first loads its encoding,
+    # from CUSTOM_TIKTOKEN_CACHE_DIR when that is set, so both point at the copy.
+    monkeypatch.setenv("CUSTOM_TIKTOKEN_CACHE_DIR", str(tokenizer_cache))
+    monkeypatch.setenv("TIKTOKEN_CACHE_DIR", str(tokenizer_cache))
     fake = Provider()
     server = HTTPServer(("127.0.0.1", 0), handler_for(fake))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
