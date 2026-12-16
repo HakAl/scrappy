@@ -95,7 +95,8 @@ def provider(monkeypatch):
     real_connect = socket.socket.connect
 
     def loopback_only(sock, address):
-        if sock.family != socket.AF_UNIX and address[0] not in ("127.0.0.1", "::1"):
+        local_socket = sock.family == getattr(socket, "AF_UNIX", None)
+        if not local_socket and address[0] not in ("127.0.0.1", "::1"):
             raise AssertionError(f"test tried to reach {address}")
         return real_connect(sock, address)
 
@@ -222,6 +223,62 @@ def test_explicit_cause_is_read_before_context():
     error = chained(FakeError(), cause=FakeError(413), context=FakeError(401))
 
     assert extract_provider_response(error).status == 413
+
+
+def litellm_error(status=None, *, original=None):
+    """A FakeError marked the way LiteLLM marks its own exceptions."""
+    error = FakeError(status)
+    error.llm_provider = "groq"
+    if original is not None:
+        error.original_exception = original
+    return error
+
+
+def test_deepest_response_wins_over_a_rewritten_outer_status():
+    """LiteLLM maps a provider 413 to its own 429 while handling it."""
+    error = chained(litellm_error(429), context=FakeError(413))
+
+    assert extract_provider_response(error).status == 413
+
+
+def test_litellm_wrapper_reached_by_cause_is_the_same_request():
+    inner = chained(litellm_error(), cause=FakeError(503))
+    error = chained(litellm_error(), cause=inner)
+
+    assert extract_provider_response(error).status == 503
+
+
+def test_litellm_error_kept_as_original_exception_is_the_same_request():
+    """A mid-stream fallback chains the error it wraps as context."""
+    inner = chained(litellm_error(), cause=FakeError(500))
+    error = chained(litellm_error(original=inner), context=inner)
+
+    assert extract_provider_response(error).status == 500
+
+
+def test_other_litellm_error_reached_by_context_is_not_read():
+    earlier = litellm_error(401)
+    error = chained(litellm_error(original=litellm_error()), context=earlier)
+
+    assert extract_provider_response(error) is None
+
+
+def test_usable_response_is_not_replaced_by_an_incidental_context():
+    """A current 413 raised while handling an older 401 keeps its own status."""
+    error = chained(FakeError(413), context=FakeError(401))
+
+    assert extract_provider_response(error).status == 413
+
+
+def test_network_guard_does_not_need_unix_sockets(provider, monkeypatch):
+    """Windows has no socket.AF_UNIX; the guard must still allow loopback only."""
+    monkeypatch.delattr(socket, "AF_UNIX", raising=False)
+    provider.fails_with(413, "Request too large for model.")
+
+    assert failure(GROQ_120B).failure_kind is FailureKind.REQUEST_TOO_LARGE
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        with pytest.raises(AssertionError, match="tried to reach"):
+            sock.connect(("192.0.2.1", 80))
 
 
 def test_suppressed_context_is_not_read():

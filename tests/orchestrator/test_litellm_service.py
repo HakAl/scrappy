@@ -113,6 +113,22 @@ class TestResponseConversion:
         assert response.input_tokens == 0
         assert response.output_tokens == 0
 
+    def test_handles_absent_usage_attribute(self):
+        """Newer LiteLLM leaves usage off a response that has none."""
+        mock_response = MockLiteLLMResponse(content="test")
+        del mock_response.usage
+
+        mock_router = MockLiteLLMRouter(response=mock_response)
+        service = make_configured_service(router=mock_router, output=MockOutputForLiteLLM())
+
+        response, _ = service.completion_sync(
+            model="fast",
+            messages=[{"role": "user", "content": "test"}]
+        )
+
+        assert response.content == "test"
+        assert response.tokens_used == 0
+
     def test_extracts_tool_calls_when_present(self):
         """Verify tool calls are extracted from response."""
         tool_call = make_mock_tool_call(

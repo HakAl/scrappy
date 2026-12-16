@@ -58,23 +58,44 @@ class ProviderResponse:
 def extract_provider_response(error: BaseException) -> Optional[ProviderResponse]:
     """Return the provider's own error response, or None when it is not kept.
 
-    LiteLLM puts an empty stand-in response on the exception it raises; the
-    real one is further down the chain. A second LiteLLM exception in the chain
-    belongs to an earlier request, so the search stops there.
+    LiteLLM wraps the provider's reply in its own exceptions and may put a
+    stand-in or rewritten response on each of them. Within one request the
+    deepest usable response is the one closest to HTTP, so it wins.
+
+    A link stays within the request when it is ``__cause__``, when it is the
+    exception's own ``original_exception``, or when a LiteLLM exception's
+    ``__context__`` is a non-LiteLLM error: LiteLLM raises its mapped error
+    while handling the provider's. Any other ``__context__`` link is
+    incidental. It is followed only while nothing usable has been found, and
+    never into a LiteLLM exception, which belongs to an earlier request.
     """
+    found: Optional[ProviderResponse] = None
     current: Optional[BaseException] = error
+    same_request = True
     seen: set[int] = set()
     while current is not None and id(current) not in seen:
-        if current is not error and hasattr(current, "llm_provider"):
-            return None
+        if not same_request and (
+            found is not None or _is_litellm_error(current)
+        ):
+            break
         seen.add(id(current))
-        found = _read_response(getattr(current, "response", None))
-        if found is not None:
-            return found
-        current = current.__cause__ or (
-            None if current.__suppress_context__ else current.__context__
-        )
-    return None
+        found = _read_response(getattr(current, "response", None)) or found
+        if current.__cause__ is not None:
+            current, same_request = current.__cause__, True
+        elif current.__suppress_context__:
+            current = None
+        else:
+            source = current.__context__
+            same_request = source is not None and (
+                source is getattr(current, "original_exception", None)
+                or (_is_litellm_error(current) and not _is_litellm_error(source))
+            )
+            current = source
+    return found
+
+
+def _is_litellm_error(error: BaseException) -> bool:
+    return hasattr(error, "llm_provider")
 
 
 def _read_response(response: Any) -> Optional[ProviderResponse]:

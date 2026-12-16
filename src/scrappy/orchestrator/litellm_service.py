@@ -1547,7 +1547,7 @@ class LiteLLMService:
             Tuple of (LLMResponse, task_record dict)
         """
         choice = response.choices[0]
-        usage = response.usage
+        usage = getattr(response, "usage", None)
 
         # Extract provider from model string "cerebras/llama-3.3-70b" -> "cerebras"
         model_str = response.model or ""
