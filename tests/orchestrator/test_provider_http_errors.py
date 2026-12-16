@@ -110,7 +110,9 @@ def tokenizer_cache(tmp_path_factory):
     name = hashlib.sha1(CL100K_URL.encode()).hexdigest()
     bundled = Path(litellm.__file__).parent / "litellm_core_utils" / "tokenizers" / name
     assert bundled.is_file(), "LiteLLM no longer ships cl100k_base"
-    data = bundled.read_bytes()
+    # On Windows the installed copy has CRLF line endings, so tiktoken would
+    # reject it by hash. Only CRLF is converted; any other difference fails.
+    data = bundled.read_bytes().replace(b"\r\n", b"\n")
     assert hashlib.sha256(data).hexdigest() == CL100K_SHA256, (
         "LiteLLM's cl100k_base file does not match tiktoken's hash"
     )
