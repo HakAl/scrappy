@@ -152,8 +152,8 @@ class TestPrintStatusCopyPins:
 
         assert "PROVIDER CONFIGURATION SUMMARY" in output.lines
         assert "\nSelected Brain: None" in output.lines
-        assert "\nModel Selection Mode: CHAT" in output.lines
-        assert "  Use /model fast or /model chat to change mode" in output.lines
+        assert "\nSession default tier: CHAT" in output.lines
+        assert "  Set with /model. Chat and /agent choose their own tier." in output.lines
         assert (
             "\nSelection Priority: cerebras > groq > gemini > sambanova"
             in output.lines
@@ -168,4 +168,4 @@ class TestPrintStatusCopyPins:
 
         reporter.print_status()
 
-        assert "\nModel Selection Mode: FAST" in output.lines
+        assert "\nSession default tier: FAST" in output.lines

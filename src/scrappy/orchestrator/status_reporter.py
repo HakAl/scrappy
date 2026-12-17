@@ -83,8 +83,8 @@ class ProviderStatusReporter:
         self._output.info(f"\nSelected Brain: {self._brain_name}")
 
         mode = "CHAT" if self._quality_mode else "FAST"
-        self._output.info(f"\nModel Selection Mode: {mode}")
-        self._output.info("  Use /model fast or /model chat to change mode")
+        self._output.info(f"\nSession default tier: {mode}")
+        self._output.info("  Set with /model. Chat and /agent choose their own tier.")
 
         priority = " > ".join(self.SELECTION_PRIORITY)
         self._output.info(f"\nSelection Priority: {priority}")
