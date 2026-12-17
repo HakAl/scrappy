@@ -198,7 +198,7 @@ class HelpSelectionScenario:
     """Shared scenario parameters for help-selection clipboard verification."""
 
     command: str = "/help"
-    expected_substrings: tuple[str, ...] = ("/quit, /exit", "/model [mode]", "/agent <task>")
+    expected_substrings: tuple[str, ...] = ("/quit, /exit", "/model [tier]", "/agent <task>")
     input_focus_point: tuple[float, float] = (0.50, 0.88)
     selection_region: RelativeSelection = field(
         default_factory=lambda: RelativeSelection(start=(0.08, 0.20), end=(0.88, 0.78))

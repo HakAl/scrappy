@@ -46,7 +46,7 @@ def show_help_table(
         'Provider Management': [
             ('/setup', 'Configure API keys'),
             ('/models [filter]', 'List available models'),
-            ('/model [mode]', 'Set model tier (fast/chat/instruct)'),
+            ('/model [tier]', 'Show or set the session default tier'),
             ('/status', 'Show system status'),
             ('/usage', 'Show usage statistics'),
         ],

@@ -69,7 +69,7 @@ class CLIDisplay:
             self.io.echo()
             self.io.secho("Provider Management:", bold=True)
             self.io.echo(f"  {self.io.style('/models', fg=self.io.theme.warning)} [filter] - List models")
-            self.io.echo(f"  {self.io.style('/model', fg=self.io.theme.warning)} [mode]    - Set model tier (fast/chat/instruct)")
+            self.io.echo(f"  {self.io.style('/model', fg=self.io.theme.warning)} [tier]    - Show or set the session default tier")
             self.io.echo(f"  {self.io.style('/status', fg=self.io.theme.warning)}          - Show status")
             self.io.echo(f"  {self.io.style('/usage', fg=self.io.theme.warning)}           - Show usage")
             self.io.echo()
