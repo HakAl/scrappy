@@ -42,6 +42,7 @@ from ..infrastructure.exceptions.provider_errors import (
     ProviderError,
     RouterGroupExhaustedError,
     RateLimitError,
+    RequestTooLargeError,
     AuthenticationError,
     NetworkError,
     TimeoutError as ProviderTimeoutError,
@@ -328,6 +329,15 @@ def _map_litellm_error(
             failure_kind=FailureKind.RATE_LIMIT,
             retry_after=retry_after,
             original_error=error,
+        )
+
+    if rule is LiteLLMErrorRule.REQUEST_TOO_LARGE:
+        # original_error is rendered to the user and into retry prompts, and the
+        # provider's text can repeat the request. The raw error stays reachable
+        # through normal exception chaining.
+        return RequestTooLargeError(
+            f"Request is too large for {provider_display}",
+            provider_name=provider,
         )
 
     if rule is LiteLLMErrorRule.CONNECTION:
@@ -1131,6 +1141,8 @@ class LiteLLMService:
             # Stream chunks
             for chunk in stream:
                 converted = self._convert_chunk(chunk)
+                converted.model = model
+                converted.provider = provider
 
                 # Groq double-final chunk dedup
                 # Some providers send finish_reason twice - skip duplicates
@@ -1535,7 +1547,7 @@ class LiteLLMService:
             Tuple of (LLMResponse, task_record dict)
         """
         choice = response.choices[0]
-        usage = response.usage
+        usage = getattr(response, "usage", None)
 
         # Extract provider from model string "cerebras/llama-3.3-70b" -> "cerebras"
         model_str = response.model or ""

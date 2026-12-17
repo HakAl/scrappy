@@ -26,6 +26,13 @@ from tests.cli.helpers import MockApiKeyConfigService
 FAST_MODEL = "groq/llama-3.1-8b-instant"
 CHAT_MODEL = "groq/llama-3.3-70b-versatile"
 INSTRUCT_MODEL = "cerebras/gpt-oss-120b"
+GEMINI_MODEL = "gemini/gemini-2.5-flash"
+SAMBANOVA_MODEL = "sambanova/Meta-Llama-3.1-8B-Instruct"
+
+MODEL_SCOPE_NOTE = (
+    "  Chat always uses the chat tier and /agent always uses the instruct tier.\n"
+    "  /model does not change either one. A preview may not be the model they use.\n"
+)
 
 
 def make_selection_service(
@@ -305,7 +312,7 @@ class TestModelCommand:
         router._handle_model("")
 
         output = mock_io.get_output()
-        assert "Current tier" in output
+        assert "Session default tier: CHAT\n" in output
 
     def test_model_display_success_shows_model_id(
         self, router, mock_io, mock_model_selection
@@ -316,7 +323,7 @@ class TestModelCommand:
         router._handle_model("chat")
 
         output = mock_io.get_output()
-        assert "  Using: anthropic/claude-3\n" in output
+        assert "  Preview (chat): anthropic/claude-3\n" in output
 
     def test_model_display_failure_shows_warning(
         self, router, mock_io, mock_model_selection
@@ -707,7 +714,7 @@ class TestHandleExistingTasks:
 class TestModelCommandCopyPins:
     """Characterization pins for /model command copy (PR-5).
 
-    Uses a real ModelSelectionService so the "Using: {model_id}" line pins
+    Uses a real ModelSelectionService so the "Preview" line pins
     the actual selection surface: the user sees the concrete model id, not
     a group name.
     """
@@ -718,46 +725,65 @@ class TestModelCommandCopyPins:
             (
                 "fast",
                 [
-                    "Switched to FAST tier\n",
-                    f"  Using: {FAST_MODEL}\n",
-                    "  8B models, high throughput\n",
+                    "Session default tier set to FAST\n",
+                    f"  Preview (fast): {FAST_MODEL}\n",
                 ],
             ),
             (
                 "chat",
                 [
-                    "Switched to CHAT tier\n",
-                    f"  Using: {CHAT_MODEL}\n",
-                    "  70B models, conversation\n",
+                    "Session default tier set to CHAT\n",
+                    f"  Preview (chat): {CHAT_MODEL}\n",
                 ],
             ),
             (
                 "instruct",
                 [
-                    "Switched to INSTRUCT tier\n",
-                    f"  Using: {INSTRUCT_MODEL}\n",
-                    "  Instruction-tuned models (agent/tools)\n",
+                    "Session default tier set to CHAT\n",
+                    f"  Preview (instruct): {INSTRUCT_MODEL}\n",
+                    "  /model instruct only previews the instruct tier. It stores CHAT.\n",
                 ],
             ),
             (
                 "quality",
                 [
-                    "Switched to QUALITY tier\n",
-                    f"  Using: {CHAT_MODEL}\n",
+                    "Session default tier set to CHAT\n",
+                    f"  Preview (chat): {CHAT_MODEL}\n",
                 ],
             ),
         ],
     )
     def test_model_tier_switch_copy(self, router, mock_io, arg, expected_lines):
-        """Tier switch prints the switch line and the real model id line."""
+        """The output names the stored tier, the preview and what it covers."""
         router.model_selection = make_selection_service()
 
         result = router._handle_model(arg)
 
         assert result is True
+        assert mock_io.get_output() == "".join(expected_lines) + MODEL_SCOPE_NOTE
+
+    @pytest.mark.parametrize("arg", ["chat", "quality"])
+    def test_model_chat_shows_gemini_when_it_is_the_only_provider(
+        self, router, mock_io, arg
+    ):
+        router.model_selection = ModelSelectionService({GEMINI_MODEL})
+
+        router._handle_model(arg)
+
+        assert f"  Preview (chat): {GEMINI_MODEL}\n" in mock_io.get_output()
+
+    @pytest.mark.parametrize("arg", ["chat", "quality"])
+    def test_model_chat_warns_when_a_second_key_cannot_serve_chat(
+        self, router, mock_io, arg
+    ):
+        router.model_selection = ModelSelectionService({GEMINI_MODEL, SAMBANOVA_MODEL})
+
+        router._handle_model(arg)
+
         output = mock_io.get_output()
-        for line in expected_lines:
-            assert line in output
+        assert "Preview (" not in output
+        assert "Warning: Could not determine model" in output
+        assert "/setup" in output
 
     def test_model_unknown_arg_usage_copy(self, router, mock_io):
         """Unknown argument shows the current tier and the usage line."""
@@ -769,9 +795,48 @@ class TestModelCommandCopyPins:
 
         assert result is True
         output = mock_io.get_output()
-        assert "Current tier: FAST\n" in output
-        assert f"  Using: {FAST_MODEL}\n" in output
+        assert "Session default tier: FAST\n" in output
+        assert f"  Preview (fast): {FAST_MODEL}\n" in output
         assert "Usage: /model fast | /model chat | /model instruct\n" in output
+
+    @pytest.mark.parametrize(
+        "arg", ["fast", "chat", "instruct", "quality", "", "warp"]
+    )
+    def test_model_always_says_what_it_does_not_change(self, router, mock_io, arg):
+        router.model_selection = make_selection_service()
+
+        router._handle_model(arg)
+
+        assert MODEL_SCOPE_NOTE in mock_io.get_output()
+
+    @pytest.mark.parametrize("arg", ["fast", ""])
+    def test_model_without_keys_keeps_the_warning_and_the_note(
+        self, router, mock_io, arg
+    ):
+        router.model_selection = ModelSelectionService(set())
+
+        router._handle_model(arg)
+
+        output = mock_io.get_output()
+        assert "Warning: Could not determine model" in output
+        assert "/setup" in output
+        assert MODEL_SCOPE_NOTE in output
+
+    def test_model_chat_preview_can_differ_from_the_model_chat_selects(
+        self, router, mock_io
+    ):
+        """The preview ignores the context minimum that chat requires."""
+        too_small = "cerebras/llama-3.3-70b"
+        selected = "groq/openai/gpt-oss-120b"
+        router.model_selection = ModelSelectionService({too_small, selected})
+
+        router._handle_model("chat")
+
+        assert f"  Preview (chat): {too_small}\n" in mock_io.get_output()
+        assert (
+            router.model_selection.select(ModelSelectionType.CHAT, min_context=32768)
+            == selected
+        )
 
 
 class TestQuitCopyPins:

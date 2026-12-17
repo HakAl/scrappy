@@ -17,8 +17,8 @@ from scrappy.orchestrator.model_selection import (
 from scrappy.orchestrator.provider_types import LLMResponse
 
 
-CHAT_32K_MODEL = "groq/llama-3.3-70b-versatile"
-FAST_MODEL = "groq/llama-3.1-8b-instant"
+CHAT_ELIGIBLE_MODEL = "groq/openai/gpt-oss-120b"
+FAST_MODEL = "groq/openai/gpt-oss-20b"
 
 
 class KwargRecordingDelegationManager:
@@ -146,8 +146,8 @@ class TestQualityModeConstructionSelectionPins:
         """quality_mode=True defaults delegate() to CHAT selection."""
         delegation_manager = KwargRecordingDelegationManager()
         selector = ModelSelectionService(
-            configured_models={CHAT_32K_MODEL},
-            model_priorities={ModelSelectionType.CHAT: [CHAT_32K_MODEL]},
+            configured_models={CHAT_ELIGIBLE_MODEL},
+            model_priorities={ModelSelectionType.CHAT: [CHAT_ELIGIBLE_MODEL]},
         )
         orchestrator = make_orchestrator(
             quality_mode=True,
@@ -157,7 +157,7 @@ class TestQualityModeConstructionSelectionPins:
 
         orchestrator.delegate(prompt="hello")
 
-        assert delegation_manager.calls == [CHAT_32K_MODEL]
+        assert delegation_manager.calls == [CHAT_ELIGIBLE_MODEL]
         assert delegation_manager.received_kwargs[0]["selection_type"] == "chat"
 
     def test_quality_mode_false_delegates_with_fast_selection(self):
@@ -186,9 +186,9 @@ class TestDefaultTypeMutationPin:
         """Switching the service default to FAST redirects implicit delegate()."""
         delegation_manager = KwargRecordingDelegationManager()
         selector = ModelSelectionService(
-            configured_models={CHAT_32K_MODEL, FAST_MODEL},
+            configured_models={CHAT_ELIGIBLE_MODEL, FAST_MODEL},
             model_priorities={
-                ModelSelectionType.CHAT: [CHAT_32K_MODEL],
+                ModelSelectionType.CHAT: [CHAT_ELIGIBLE_MODEL],
                 ModelSelectionType.FAST: [FAST_MODEL],
             },
         )

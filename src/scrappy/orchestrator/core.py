@@ -4,9 +4,10 @@ Core AgentOrchestrator implementation.
 Central coordinator for multi-provider LLM agent team using composition.
 """
 
+from dataclasses import replace
 import threading
 import time
-from typing import Awaitable, Callable, Optional, Iterator, AsyncIterator, TypeVar, TYPE_CHECKING
+from typing import Any, Awaitable, Callable, Optional, Iterator, AsyncIterator, TypeVar, TYPE_CHECKING
 from datetime import datetime
 from uuid import uuid4
 
@@ -63,6 +64,21 @@ from ..infrastructure.logging import get_logger
 
 T = TypeVar("T")
 logger = get_logger(__name__)
+
+
+def _merge_failure_summaries(
+    live: dict[str, FailureRecord],
+    attempts: dict[str, FailureRecord],
+) -> dict[str, FailureRecord]:
+    """Keep attempt evidence while using only live selector waits."""
+    combined = dict(live)
+    for model, attempt in attempts.items():
+        current = live.get(model)
+        if current is None:
+            combined[model] = replace(attempt, retry_after=None)
+        elif current.kind == attempt.kind:
+            combined[model] = replace(attempt, retry_after=current.retry_after)
+    return combined
 
 
 def _format_trace_chain(attempts_list: list[ProviderAttempt]) -> Optional[str]:
@@ -295,9 +311,15 @@ class AgentOrchestrator:
             provider_fallback_metrics.record_selection_exhausted(
                 selection_type=selection_type.value,
             )
-            combined_summary = dict(getattr(error, "failure_summary", {}) or {})
-            if failure_summary:
-                combined_summary.update(failure_summary)
+            combined_summary = _merge_failure_summaries(
+                error.failure_summary, failure_summary or {},
+            )
+            if failure_kind == FailureKind.REQUEST_TOO_LARGE and all(
+                record.kind == FailureKind.REQUEST_TOO_LARGE
+                for record in combined_summary.values()
+            ):
+                # Nothing is unavailable; the caller raises the size error.
+                return None
             raise AllModelsRateLimitedError(
                 str(error),
                 failure_summary=combined_summary,
@@ -310,6 +332,16 @@ class AgentOrchestrator:
     def _min_context_for(self, selection_type: ModelSelectionType) -> int:
         """Return minimum context window for a selection type."""
         return 32768 if selection_type == ModelSelectionType.CHAT else 0
+
+    def _router_options_for(self, selection_type: ModelSelectionType) -> dict[str, Any]:
+        """Return request options that keep chat with the models chat can select.
+
+        The Router resends a prompt that is too long to larger models, which can
+        belong to a provider that is not in the chat list.
+        """
+        if selection_type == ModelSelectionType.CHAT:
+            return {"disable_fallbacks": True}
+        return {}
 
     def _select_initial_model(
         self,
@@ -1199,6 +1231,7 @@ class AgentOrchestrator:
             )
 
         min_context = self._min_context_for(selection_type)
+        kwargs.update(self._router_options_for(selection_type))
 
         # Use ModelSelectionService for deterministic model selection.
         model = self._select_initial_model(selection_type, model, min_context)
@@ -1305,7 +1338,10 @@ class AgentOrchestrator:
         model = self._select_initial_model(selection_type, model, min_context)
 
         if model is None:
-            raise ValueError(f"No model available for {selection_type.value}")
+            raise ValueError(
+                f"No {selection_type.value} model is available for the configured "
+                f"provider keys. Run /setup to add another provider."
+            )
 
         def stream_attempt(attempt_model: str) -> Iterator[StreamChunk]:
             yield from llm_service.stream_completion_direct(
@@ -1370,6 +1406,7 @@ class AgentOrchestrator:
             if min_context is None
             else min_context
         )
+        kwargs.update(self._router_options_for(resolved_selection_type))
         selected_model = self._select_initial_model(
             resolved_selection_type,
             model,
@@ -1456,6 +1493,7 @@ class AgentOrchestrator:
             )
 
         min_context = self._min_context_for(selection_type)
+        kwargs.update(self._router_options_for(selection_type))
 
         # Use ModelSelectionService for deterministic model selection.
         model = self._select_initial_model(selection_type, model, min_context)
@@ -1580,6 +1618,7 @@ class AgentOrchestrator:
             )
 
         min_context = self._min_context_for(selection_type)
+        kwargs.update(self._router_options_for(selection_type))
         model = self._select_initial_model(selection_type, model, min_context)
 
         if self.delegation_manager is None:

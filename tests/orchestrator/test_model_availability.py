@@ -378,14 +378,14 @@ class TestModelSelectionServiceRateLimits:
         service = ModelSelectionService(
             configured_models={
                 "cerebras/llama-3.3-70b",
-                "groq/llama-3.3-70b-versatile",
-                "groq/llama-3.1-8b-instant",
+                "groq/openai/gpt-oss-120b",
+                "groq/openai/gpt-oss-20b",
             },
             model_priorities={
                 ModelSelectionType.CHAT: [
                     "cerebras/llama-3.3-70b",
-                    "groq/llama-3.3-70b-versatile",
-                    "groq/llama-3.1-8b-instant",
+                    "groq/openai/gpt-oss-120b",
+                    "groq/openai/gpt-oss-20b",
                 ]
             },
         )
@@ -393,10 +393,10 @@ class TestModelSelectionServiceRateLimits:
         selected = service.select(
             ModelSelectionType.CHAT,
             min_context=32768,
-            exclude={"groq/llama-3.3-70b-versatile"},
+            exclude={"groq/openai/gpt-oss-120b"},
         )
 
-        assert selected == "groq/llama-3.1-8b-instant"
+        assert selected == "groq/openai/gpt-oss-20b"
 
     def test_selection_exhausted_has_failure_summary(self):
         """Selection exhaustion exposes tracker-derived failure records."""
@@ -534,3 +534,110 @@ class TestModelSelectionServiceEdgeCases:
 
         # Should still work normally
         assert service.select(ModelSelectionType.FAST) == "model-a"
+
+
+# S2 truthful exhaustion: T1-T8.
+S2_GROQ = "groq/openai/gpt-oss-120b"
+S2_CEREBRAS = "cerebras/llama-3.3-70b"
+
+
+def s2_selector(models, selection_type=ModelSelectionType.CHAT):
+    clock = FakeClock()
+    selector = ModelSelectionService(
+        configured_models=set(models),
+        model_priorities={selection_type: list(models)},
+        availability_tracker=ModelAvailabilityTracker(now=clock),
+    )
+    return selector, clock
+
+
+def test_s2_t1_ineligible_healthy_model_does_not_zero_wait():
+    selector, _ = s2_selector([S2_GROQ, S2_CEREBRAS])
+    selector.mark_unhealthy(S2_GROQ, FailureKind.RATE_LIMIT, retry_after=10)
+    with pytest.raises(SelectionExhaustedError) as caught:
+        selector.select(ModelSelectionType.CHAT, min_context=32768)
+    assert str(caught.value) == "All chat models are rate limited. Try again in 10 seconds."
+    assert set(caught.value.failure_summary) == {S2_GROQ}
+
+
+def test_s2_t2_deprecated_fast_has_neutral_headline():
+    model = "groq/openai/gpt-oss-20b"
+    selector, _ = s2_selector([model], ModelSelectionType.FAST)
+    selector.mark_unhealthy(model, FailureKind.DEPRECATED)
+    with pytest.raises(SelectionExhaustedError) as caught:
+        selector.select(ModelSelectionType.FAST)
+    assert str(caught.value) == "No fast models are currently available."
+    assert model in caught.value.suggestion
+    assert "deprecated" in caught.value.suggestion
+
+
+def test_s2_t3_mixed_rate_limit_and_auth_has_neutral_headline():
+    selector, _ = s2_selector([S2_GROQ, S2_CEREBRAS])
+    selector.mark_unhealthy(S2_GROQ, FailureKind.RATE_LIMIT, retry_after=10)
+    selector.mark_unhealthy(S2_CEREBRAS, FailureKind.AUTH)
+    with pytest.raises(SelectionExhaustedError) as caught:
+        selector.select(ModelSelectionType.CHAT)
+    assert str(caught.value) == "No chat models are currently available."
+    assert "Wait at least 10s" in caught.value.suggestion
+    assert "/setup" in caught.value.suggestion
+
+
+def test_s2_t4_elapsed_wait_matches_suggestion():
+    selector, clock = s2_selector([S2_GROQ])
+    selector.mark_unhealthy(S2_GROQ, FailureKind.RATE_LIMIT, retry_after=10)
+    clock.advance(7)
+    with pytest.raises(SelectionExhaustedError) as caught:
+        selector.select(ModelSelectionType.CHAT)
+    assert str(caught.value) == "All chat models are rate limited. Try again in 3 seconds."
+    assert "Wait at least 3s" in caught.value.suggestion
+
+
+def test_s2_t5_fractional_remaining_wait_rounds_up():
+    selector, clock = s2_selector([S2_GROQ])
+    selector.mark_unhealthy(S2_GROQ, FailureKind.RATE_LIMIT, retry_after=10)
+    clock.advance(9.6)
+    with pytest.raises(SelectionExhaustedError) as caught:
+        selector.select(ModelSelectionType.CHAT)
+    assert str(caught.value) == "All chat models are rate limited. Try again in 1 seconds."
+    assert "Wait at least 1s" in caught.value.suggestion
+
+
+def test_s2_t6_exclusion_alone_is_not_failure():
+    selector, _ = s2_selector([S2_GROQ, S2_CEREBRAS])
+    with pytest.raises(SelectionExhaustedError) as caught:
+        selector.select(ModelSelectionType.CHAT, exclude={S2_GROQ, S2_CEREBRAS})
+    assert str(caught.value) == "No chat models are currently available."
+    assert caught.value.failure_summary == {}
+
+
+def test_s2_t7_no_eligible_models_preserves_context_error():
+    selector, _ = s2_selector([S2_CEREBRAS])
+    with pytest.raises(SelectionExhaustedError) as caught:
+        selector.select(ModelSelectionType.CHAT, min_context=32768)
+    assert str(caught.value) == (
+        "No models with >= 32768 token context available. "
+        "Try reducing prompt size or configure a larger context model."
+    )
+    assert caught.value.failure_summary == {}
+
+
+def test_s2_t8_healthy_excluded_model_prevents_rate_limit_headline():
+    selector, _ = s2_selector([S2_GROQ, S2_CEREBRAS])
+    selector.mark_unhealthy(S2_GROQ, FailureKind.RATE_LIMIT, retry_after=10)
+    with pytest.raises(SelectionExhaustedError) as caught:
+        selector.select(ModelSelectionType.CHAT, exclude={S2_CEREBRAS})
+    assert str(caught.value) == "No chat models are currently available."
+    assert set(caught.value.failure_summary) == {S2_GROQ}
+
+
+def test_s2_t15_default_retry_elapsed_mixed_failure_has_live_wait():
+    selector, clock = s2_selector([S2_GROQ, S2_CEREBRAS])
+    selector.mark_unhealthy(S2_GROQ, FailureKind.RATE_LIMIT)
+    selector.mark_unhealthy(S2_CEREBRAS, FailureKind.AUTH)
+    clock.advance(15)
+    with pytest.raises(SelectionExhaustedError) as caught:
+        selector.select(ModelSelectionType.CHAT)
+    assert str(caught.value) == "No chat models are currently available."
+    assert "Wait at least 45s" in caught.value.suggestion
+    assert "/setup" in caught.value.suggestion
+    assert caught.value.failure_summary[S2_GROQ].retry_after == 45

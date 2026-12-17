@@ -19,7 +19,7 @@ class TestModelSelectionService:
     def test_returns_highest_priority_model_when_no_preference(self):
         """First model in priority list is returned when no session preference."""
         configured = {
-            "groq/llama-3.1-8b-instant",
+            "groq/openai/gpt-oss-20b",
             "cerebras/llama3.1-8b",
         }
         service = ModelSelectionService(configured_models=configured)
@@ -27,12 +27,12 @@ class TestModelSelectionService:
         result = service.select(ModelSelectionType.FAST)
 
         # groq is first in MODEL_PRIORITIES[FAST]
-        assert result == "groq/llama-3.1-8b-instant"
+        assert result == "groq/openai/gpt-oss-20b"
 
     def test_returns_session_preferred_when_available(self):
         """Session-preferred model is returned when it's still configured."""
         configured = {
-            "groq/llama-3.1-8b-instant",
+            "groq/openai/gpt-oss-20b",
             "cerebras/llama3.1-8b",
         }
         service = ModelSelectionService(configured_models=configured)
@@ -48,7 +48,7 @@ class TestModelSelectionService:
     def test_ignores_session_preferred_when_not_configured(self):
         """Falls back to priority list when session-preferred model is no longer configured."""
         configured = {
-            "groq/llama-3.1-8b-instant",
+            "groq/openai/gpt-oss-20b",
             # cerebras NOT configured
         }
         service = ModelSelectionService(configured_models=configured)
@@ -59,7 +59,7 @@ class TestModelSelectionService:
         )
 
         # Falls back to first available
-        assert result == "groq/llama-3.1-8b-instant"
+        assert result == "groq/openai/gpt-oss-20b"
 
     def test_raises_when_no_models_configured_for_type(self):
         """Raises ValueError when no models are configured for selection type."""
@@ -88,7 +88,7 @@ class TestModelSelectionService:
         """Models are returned in priority order, not arbitrary order."""
         configured = {
             "sambanova/Meta-Llama-3.1-8B-Instruct",  # Third priority
-            "groq/llama-3.1-8b-instant",             # First priority
+            "groq/openai/gpt-oss-20b",             # First priority
             "cerebras/llama3.1-8b",                  # Second priority
         }
         service = ModelSelectionService(configured_models=configured)
@@ -97,24 +97,24 @@ class TestModelSelectionService:
 
         # Priority order preserved
         assert result == [
-            "groq/llama-3.1-8b-instant",
+            "groq/openai/gpt-oss-20b",
             "cerebras/llama3.1-8b",
             "sambanova/Meta-Llama-3.1-8B-Instruct",
         ]
 
     def test_is_configured(self):
         """is_configured correctly checks if model has API key."""
-        configured = {"groq/llama-3.1-8b-instant"}
+        configured = {"groq/openai/gpt-oss-20b"}
         service = ModelSelectionService(configured_models=configured)
 
-        assert service.is_configured("groq/llama-3.1-8b-instant") is True
+        assert service.is_configured("groq/openai/gpt-oss-20b") is True
         assert service.is_configured("cerebras/llama3.1-8b") is False
 
     def test_chat_models_selection(self):
         """CHAT selection type uses correct priority list."""
         configured = {
             "cerebras/llama-3.3-70b",
-            "groq/llama-3.3-70b-versatile",
+            "groq/openai/gpt-oss-120b",
         }
         service = ModelSelectionService(configured_models=configured)
 
@@ -127,7 +127,7 @@ class TestModelSelectionService:
         """Instruct selection type uses correct priority list."""
         configured = {
             "cerebras/gpt-oss-120b",
-            "groq/moonshotai/kimi-k2-instruct",
+            "groq/openai/gpt-oss-120b",
         }
         service = ModelSelectionService(configured_models=configured)
 
@@ -151,7 +151,7 @@ class TestModelSelectionService:
     def test_session_preference_ignored_for_wrong_type(self):
         """Session preference for INSTRUCT doesn't affect FAST selection."""
         configured = {
-            "groq/llama-3.1-8b-instant",
+            "groq/openai/gpt-oss-20b",
             "cerebras/qwen-3-235b-a22b-instruct-2507",
         }
         service = ModelSelectionService(configured_models=configured)
@@ -163,7 +163,7 @@ class TestModelSelectionService:
         )
 
         # INSTRUCT model isn't in FAST list, so falls back to priority
-        assert result == "groq/llama-3.1-8b-instant"
+        assert result == "groq/openai/gpt-oss-20b"
 
 
 class TestModelSelectionServiceCustomPriorities:
@@ -228,7 +228,7 @@ class TestSelectionExhaustedSuggestion:
 
     def test_rate_limit_with_retry_after_values(self):
         summary = {
-            "groq/llama-3.1-8b-instant": FailureRecord(
+            "groq/openai/gpt-oss-20b": FailureRecord(
                 kind=FailureKind.RATE_LIMIT,
                 provider="groq",
                 retry_after=30.0,
@@ -237,13 +237,13 @@ class TestSelectionExhaustedSuggestion:
         }
 
         assert _build_selection_exhausted_suggestion(summary) == (
-            "Unavailable models: groq/llama-3.1-8b-instant (groq: rate_limit). "
+            "Unavailable models: groq/openai/gpt-oss-20b (groq: rate_limit). "
             "Wait at least 30s before retrying rate-limited models."
         )
 
     def test_rate_limit_without_retry_after_values(self):
         summary = {
-            "groq/llama-3.1-8b-instant": FailureRecord(
+            "groq/openai/gpt-oss-20b": FailureRecord(
                 kind=FailureKind.RATE_LIMIT,
                 provider="groq",
                 retry_after=None,
@@ -252,13 +252,13 @@ class TestSelectionExhaustedSuggestion:
         }
 
         assert _build_selection_exhausted_suggestion(summary) == (
-            "Unavailable models: groq/llama-3.1-8b-instant (groq: rate_limit). "
+            "Unavailable models: groq/openai/gpt-oss-20b (groq: rate_limit). "
             "Wait before retrying rate-limited models."
         )
 
     def test_auth_line_present(self):
         summary = {
-            "groq/llama-3.1-8b-instant": FailureRecord(
+            "groq/openai/gpt-oss-20b": FailureRecord(
                 kind=FailureKind.AUTH,
                 provider="groq",
                 retry_after=None,
@@ -267,13 +267,13 @@ class TestSelectionExhaustedSuggestion:
         }
 
         assert _build_selection_exhausted_suggestion(summary) == (
-            "Unavailable models: groq/llama-3.1-8b-instant (groq: auth). "
+            "Unavailable models: groq/openai/gpt-oss-20b (groq: auth). "
             "Run /setup or update API keys and billing for affected providers."
         )
 
     def test_non_rate_limit_fallback_tail(self):
         summary = {
-            "groq/llama-3.1-8b-instant": FailureRecord(
+            "groq/openai/gpt-oss-20b": FailureRecord(
                 kind=FailureKind.NETWORK,
                 provider="groq",
                 retry_after=None,
@@ -282,7 +282,7 @@ class TestSelectionExhaustedSuggestion:
         }
 
         assert _build_selection_exhausted_suggestion(summary) == (
-            "Unavailable models: groq/llama-3.1-8b-instant (groq: network). "
+            "Unavailable models: groq/openai/gpt-oss-20b (groq: network). "
             "Configure another provider or try again later."
         )
 

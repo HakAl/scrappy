@@ -255,7 +255,7 @@ def build_default_catalog() -> ProviderCatalog:
             name="groq",
             env_var="GROQ_API_KEY",
             console_url="console.groq.com/keys",
-            quota="7,000 RPD",
+            quota="published limit 1,000 RPD per model",
             description="fast fallback for agent work",
             setup_priority=2,
             supports_brain=True,
@@ -285,14 +285,14 @@ def build_default_catalog() -> ProviderCatalog:
 
     models = (
         ModelFacts(
-            model_id="groq/llama-3.1-8b-instant",
+            model_id="groq/openai/gpt-oss-20b",
             provider="groq",
             group="fast",
             context_length=131072,
             speed=SpeedRank.VERY_FAST,
             quality=QualityRank.GOOD,
-            rpd=7000,
-            tpm=20000,
+            rpd=1000,
+            tpm=8000,
         ),
         ModelFacts(
             model_id="cerebras/llama3.1-8b",
@@ -313,16 +313,6 @@ def build_default_catalog() -> ProviderCatalog:
             quality=QualityRank.EXCELLENT,
             rpd=14400,
             tpm=60000,
-        ),
-        ModelFacts(
-            model_id="groq/llama-3.3-70b-versatile",
-            provider="groq",
-            group="chat",
-            context_length=32768,
-            speed=SpeedRank.FAST,
-            quality=QualityRank.EXCELLENT,
-            rpd=1000,
-            tpm=12000,
         ),
         ModelFacts(
             model_id="sambanova/Meta-Llama-3.1-8B-Instruct",
@@ -375,14 +365,14 @@ def build_default_catalog() -> ProviderCatalog:
             tpm=60000,
         ),
         ModelFacts(
-            model_id="groq/moonshotai/kimi-k2-instruct",
+            model_id="groq/openai/gpt-oss-120b",
             provider="groq",
-            group="instruct",
+            group="chat",
             context_length=131072,
-            speed=SpeedRank.ULTRA_FAST,
+            speed=SpeedRank.FAST,
             quality=QualityRank.VERY_GOOD,
-            rpd=7000,
-            tpm=20000,
+            rpd=1000,
+            tpm=8000,
         ),
         ModelFacts(
             model_id="gemini/gemini-2.5-flash",
@@ -402,27 +392,28 @@ def build_default_catalog() -> ProviderCatalog:
     # - Gemini: 80/100 (adds markdown code fences - causes parse failures)
     # Provider priority: Cerebras (highest RPD 14,400) > Groq (fast 0.4s)
     # > SambaNova (low RPD). Instruct tier: gpt-oss-120b stable default,
-    # kimi-k2 fast fallback, zai-glm preview fallback, gemini huge-context
+    # groq gpt-oss-120b fallback, zai-glm preview fallback, gemini huge-context
     # last resort, qwen-235b final preview fallback.
     priorities: Dict[str, Tuple[str, ...]] = {
         "fast": (
-            "groq/llama-3.1-8b-instant",
+            "groq/openai/gpt-oss-20b",
             "cerebras/llama3.1-8b",
             "sambanova/Meta-Llama-3.1-8B-Instruct",
         ),
         "chat": (
             "cerebras/llama-3.3-70b",
-            "groq/llama-3.3-70b-versatile",
+            "groq/openai/gpt-oss-120b",
+            "groq/openai/gpt-oss-20b",
         ),
         "instruct": (
             "cerebras/gpt-oss-120b",
-            "groq/moonshotai/kimi-k2-instruct",
+            "groq/openai/gpt-oss-120b",
             "cerebras/zai-glm-4.7",
             "gemini/gemini-2.5-flash",
             "cerebras/qwen-3-235b-a22b-instruct-2507",
         ),
         "embed": (
-            "groq/llama-3.1-8b-instant",
+            "groq/openai/gpt-oss-20b",
             "cerebras/llama3.1-8b",
         ),
     }
@@ -440,13 +431,14 @@ def build_default_catalog() -> ProviderCatalog:
     # so quality models carry no rate-limit risk. SambaNova fast entry
     # rpm=1 reflects its ~40 RPD quota.
     router_entries = (
-        RouterEntry(group="fast", model_id="groq/llama-3.1-8b-instant", tpm=20000, rpm=30),
+        RouterEntry(group="fast", model_id="groq/openai/gpt-oss-20b", tpm=8000, rpm=30),
         RouterEntry(group="fast", model_id="cerebras/llama3.1-8b", tpm=60000, rpm=30),
         RouterEntry(group="fast", model_id="sambanova/Meta-Llama-3.1-8B-Instruct", tpm=100000, rpm=1),
         RouterEntry(group="chat", model_id="gemini/gemini-2.5-flash", tpm=250000, rpm=10),
-        RouterEntry(group="chat", model_id="groq/moonshotai/kimi-k2-instruct", tpm=20000, rpm=30),
+        RouterEntry(group="chat", model_id="groq/openai/gpt-oss-120b", tpm=8000, rpm=30),
+        RouterEntry(group="chat", model_id="groq/openai/gpt-oss-20b", tpm=8000, rpm=30),
         RouterEntry(group="instruct", model_id="cerebras/gpt-oss-120b", tpm=60000, rpm=30),
-        RouterEntry(group="instruct", model_id="groq/moonshotai/kimi-k2-instruct", tpm=20000, rpm=30),
+        RouterEntry(group="instruct", model_id="groq/openai/gpt-oss-120b", tpm=8000, rpm=30),
         RouterEntry(group="instruct", model_id="cerebras/zai-glm-4.7", tpm=60000, rpm=10),
         RouterEntry(group="instruct", model_id="gemini/gemini-2.5-flash", tpm=250000, rpm=10),
         RouterEntry(group="instruct", model_id="cerebras/qwen-3-235b-a22b-instruct-2507", tpm=60000, rpm=30),
@@ -457,7 +449,7 @@ def build_default_catalog() -> ProviderCatalog:
             primary="cerebras/qwen-3-235b-a22b-instruct-2507",
             fallbacks=(
                 "cerebras/gpt-oss-120b",
-                "groq/moonshotai/kimi-k2-instruct",
+                "groq/openai/gpt-oss-120b",
                 "cerebras/zai-glm-4.7",
                 "gemini/gemini-2.5-flash",
             ),
@@ -472,24 +464,20 @@ def build_default_catalog() -> ProviderCatalog:
         ),
         ContextFallback(
             primary="cerebras/llama-3.3-70b",
-            fallbacks=("groq/moonshotai/kimi-k2-instruct", "gemini/gemini-2.5-flash"),
+            fallbacks=("groq/openai/gpt-oss-120b", "gemini/gemini-2.5-flash"),
         ),
         ContextFallback(
             primary="cerebras/llama3.1-8b",
-            fallbacks=("groq/llama-3.1-8b-instant", "gemini/gemini-2.5-flash"),
+            fallbacks=("groq/openai/gpt-oss-20b", "gemini/gemini-2.5-flash"),
         ),
         ContextFallback(
-            primary="groq/moonshotai/kimi-k2-instruct",
-            fallbacks=("gemini/gemini-2.5-flash",),
-        ),
-        ContextFallback(
-            primary="groq/llama-3.3-70b-versatile",
+            primary="groq/openai/gpt-oss-120b",
             fallbacks=("gemini/gemini-2.5-flash",),
         ),
     )
 
     validation_models = {
-        "groq": "groq/llama-3.1-8b-instant",
+        "groq": "groq/openai/gpt-oss-20b",
         "cerebras": "cerebras/gpt-oss-120b",
         "gemini": "gemini/gemini-2.5-flash",
         "sambanova": "sambanova/Meta-Llama-3.1-8B-Instruct",

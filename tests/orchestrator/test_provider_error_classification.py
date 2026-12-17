@@ -13,6 +13,7 @@ from scrappy.infrastructure.exceptions.provider_errors import (
     NetworkError,
     ProviderExecutionError,
     RateLimitError,
+    RequestTooLargeError,
     TimeoutError,
 )
 from scrappy.orchestrator.provider_error_classification import (
@@ -125,6 +126,7 @@ class TestRuleToFailureKind:
             (LiteLLMErrorRule.AUTH, FailureKind.AUTH),
             (LiteLLMErrorRule.PAYMENT, FailureKind.PAYMENT_REQUIRED),
             (LiteLLMErrorRule.RATE_LIMIT, FailureKind.RATE_LIMIT),
+            (LiteLLMErrorRule.REQUEST_TOO_LARGE, FailureKind.REQUEST_TOO_LARGE),
             (LiteLLMErrorRule.CONNECTION, FailureKind.NETWORK),
             (LiteLLMErrorRule.TIMEOUT, FailureKind.TIMEOUT),
             (LiteLLMErrorRule.CONTENT_FILTER, FailureKind.CONTENT_REFUSED),
@@ -148,6 +150,7 @@ class TestRuleToException:
             (LiteLLMErrorRule.AUTH, AuthenticationError),
             (LiteLLMErrorRule.PAYMENT, ProviderExecutionError),
             (LiteLLMErrorRule.RATE_LIMIT, RateLimitError),
+            (LiteLLMErrorRule.REQUEST_TOO_LARGE, RequestTooLargeError),
             (LiteLLMErrorRule.CONNECTION, NetworkError),
             (LiteLLMErrorRule.TIMEOUT, TimeoutError),
             (LiteLLMErrorRule.CONTENT_FILTER, ProviderExecutionError),

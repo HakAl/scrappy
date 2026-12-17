@@ -124,7 +124,10 @@ def get_configured_models(api_key_service: ApiKeyConfigServiceProtocol) -> list[
 
 def get_available_groups(api_key_service: ApiKeyConfigServiceProtocol) -> set[str]:
     """
-    Get model groups that have at least one configured provider.
+    Get model groups whose selection priorities include a configured model.
+
+    A model can serve several groups, so this reads the priority lists and
+    not the single display group stored with each model.
 
     Args:
         api_key_service: Service for checking API key configuration
@@ -132,8 +135,13 @@ def get_available_groups(api_key_service: ApiKeyConfigServiceProtocol) -> set[st
     Returns:
         Set of available group names
     """
-    configured = get_configured_models(api_key_service)
-    return {m.group for m in configured}
+    configured = {m.model_id for m in get_configured_models(api_key_service)}
+    return {
+        group
+        for selection_type in _CATALOG.selection_types()
+        if (group := _CATALOG.group_for_selection_type(selection_type)) is not None
+        and configured.intersection(_CATALOG.priority_model_ids(selection_type))
+    }
 
 
 # NOTE: SELECTION_TYPE_TO_GROUP is defined in model_selection.py

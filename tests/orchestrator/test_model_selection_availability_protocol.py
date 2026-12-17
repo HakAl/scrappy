@@ -19,7 +19,7 @@ from scrappy.orchestrator.model_selection import (
 
 # groq is first, cerebras second in MODEL_PRIORITIES[FAST] (see existing
 # test_model_selection.py assertions).
-GROQ = "groq/llama-3.1-8b-instant"
+GROQ = "groq/openai/gpt-oss-20b"
 CEREBRAS = "cerebras/llama3.1-8b"
 FAST_MODELS = {GROQ, CEREBRAS}
 

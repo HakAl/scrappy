@@ -50,6 +50,7 @@ from .provider_errors import (
     TimeoutError,
     NetworkError,
     ProviderExecutionError,
+    RequestTooLargeError,
 )
 
 # Delegation errors
@@ -98,6 +99,7 @@ __all__ = [
     'TimeoutError',
     'NetworkError',
     'ProviderExecutionError',
+    'RequestTooLargeError',
 
     # Delegation errors
     'DelegationError',

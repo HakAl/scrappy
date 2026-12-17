@@ -144,10 +144,14 @@ try a fundamentally different strategy.
     return context
 
 
-# Tier escalation path: fast -> chat -> instruct
+# Tier escalation path: fast -> chat.
+# A turn that starts in chat stays in chat: instruct can select providers that
+# chat cannot, and a retry must not send the conversation to one of them.
+# fast -> chat can add a provider in one case: when Gemini is the only provider
+# with a key, chat uses it and fast has no Gemini model
+# (see ModelSelectionService.get_models_for_type).
 TIER_ESCALATION = {
     "fast": "chat",
-    "chat": "instruct",
 }
 
 
@@ -158,7 +162,7 @@ def should_escalate_tier(error_count: int, current_tier: Literal["fast", "chat",
     Escalates to next tier after repeated errors, as more capable
     models may handle complex error recovery better.
 
-    Escalation path: fast -> chat -> instruct
+    Escalation path: fast -> chat. Chat and instruct do not escalate.
 
     Args:
         error_count: Number of consecutive errors
@@ -190,7 +194,7 @@ def error_node(state: AgentState) -> AgentState:
     - Creates a system message explaining the error with category/recovery guidance
     - Uses recovery_action to determine if retry is appropriate
     - Clears last_error, recovery_action, error_category after processing
-    - Optionally escalates tier on repeated errors (fast -> chat -> instruct)
+    - Optionally escalates tier on repeated errors (fast -> chat)
 
     Args:
         state: Current agent state with last_error set

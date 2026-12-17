@@ -6,10 +6,11 @@ Provides deterministic model selection with session stickiness and rate limit aw
 
 import json
 import logging
+import math
 import os
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 from typing import Callable, Optional, Protocol
@@ -583,11 +584,32 @@ class ModelSelectionService:
             )
 
         if not candidates:
-            raise AllModelsRateLimitedError(
-                f"All {selection_type.value} models are rate limited. "
-                f"Try again in {self._get_min_cooldown(configured):.0f} seconds.",
-                failure_summary=self._build_failure_summary(configured),
-            )
+            eligible = [
+                model for model in configured
+                if self._model_satisfies_context(model, min_context)
+            ]
+            summary: dict[str, FailureRecord] = {}
+            remaining = []
+            for model in eligible:
+                state = self._availability.get_unavailable_state(model)
+                if state is None:
+                    continue
+                record = FailureRecord.from_health_state(model, state)
+                if state.failure_kind == FailureKind.RATE_LIMIT:
+                    wait = max(1, math.ceil(state.expires_at - self._availability.now()))
+                    remaining.append(wait)
+                    record = replace(record, retry_after=wait)
+                summary[model] = record
+
+            message = f"No {selection_type.value} models are currently available."
+            if len(summary) == len(eligible) and all(
+                record.kind == FailureKind.RATE_LIMIT for record in summary.values()
+            ):
+                message = (
+                    f"All {selection_type.value} models are rate limited. "
+                    f"Try again in {min(remaining)} seconds."
+                )
+            raise AllModelsRateLimitedError(message, failure_summary=summary)
 
         # 1. Try session preferred if available and not rate limited
         if session_preferred and session_preferred in candidates:
@@ -603,6 +625,10 @@ class ModelSelectionService:
         Only returns models that have API keys configured.
         Does NOT filter by rate limit status.
 
+        If no chat model is configured and only one provider has a key, chat
+        uses that provider's instruct models. Any key for a second provider
+        turns this off, even when that provider cannot serve chat.
+
         Args:
             selection_type: What kind of model is needed
 
@@ -611,7 +637,15 @@ class ModelSelectionService:
         """
         priorities = self._priorities.get(selection_type, [])
         configured = self._configured_snapshot()
-        return [m for m in priorities if m in configured]
+        models = [m for m in priorities if m in configured]
+        if models or selection_type != ModelSelectionType.CHAT:
+            return models
+
+        providers = {m.split("/", 1)[0] for m in configured}
+        if len(providers) != 1:
+            return []
+        instruct = self._priorities.get(ModelSelectionType.INSTRUCT, [])
+        return [m for m in instruct if m in configured]
 
     def mark_unhealthy(
         self,
@@ -627,7 +661,7 @@ class ModelSelectionService:
         The stored health state carries the clamped value, not the raw one.
         """
         policy = get_failure_policy(kind)
-        if policy.scope == HealthScope.NONE:
+        if policy.scope in (HealthScope.NONE, HealthScope.PER_REQUEST):
             return
 
         clamped = clamp_retry_after(retry_after)
@@ -681,12 +715,6 @@ class ModelSelectionService:
         """Check if a model is configured and not rate limited."""
         return model_id in self._configured_snapshot() and self._availability.is_available(model_id)
 
-    def _get_min_cooldown(self, models: list[str]) -> float:
-        """Get minimum cooldown remaining across models."""
-        if not models:
-            return 0.0
-        return min(self._availability.get_cooldown_remaining(m) for m in models)
-
     @property
     def _known_prefixes(self) -> set[str]:
         """Provider prefixes from currently configured model IDs."""
@@ -723,15 +751,6 @@ class ModelSelectionService:
         if provider not in known_prefixes:
             return None
         return provider
-
-    def _build_failure_summary(self, models: list[str]) -> dict[str, FailureRecord]:
-        """Build failure summary from current tracker state."""
-        summary: dict[str, FailureRecord] = {}
-        for model in models:
-            state = self._availability.get_unavailable_state(model)
-            if state is not None:
-                summary[model] = FailureRecord.from_health_state(model, state)
-        return summary
 
     def _filter_candidates(
         self,

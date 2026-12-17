@@ -53,7 +53,7 @@ Models are organized into two tiers:
 | Provider | API | Models |
 |----------|-----|--------|
 | Cerebras | Cerebras Cloud | llama3.1-8b, llama-3.3-70b |
-| Groq | Groq Cloud | llama-3.1-8b-instant, llama-3.3-70b-versatile |
+| Groq | Groq Cloud | openai/gpt-oss-20b, openai/gpt-oss-120b |
 | Gemini | Google AI | gemini-2.5-flash, gemini-2.0-flash |
 | SambaNova | SambaNova Cloud | Meta-Llama-3.1-8B-Instruct |
 
@@ -115,7 +115,7 @@ partial output metadata in the exception context.
 Successful fallback is visible in two places:
 
 - The TUI metrics/status line shows the fallback trace, for example
-  `cerebras(rate_limit)->groq: llama-3.1-8b-instant`.
+  `cerebras(rate_limit)->groq: openai/gpt-oss-20b`.
 - The structured logger emits a `provider_fallback` event with the failed and
   successful model/provider, failure kind, retry-after value, scope, attempt
   count, request id, and elapsed time.

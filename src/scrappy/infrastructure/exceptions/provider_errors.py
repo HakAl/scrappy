@@ -22,6 +22,7 @@ from .suggestions import (
     PROVIDER_NOT_FOUND_TEMPLATE,
     RATE_LIMIT_FALLBACK_SUGGESTION,
     RATE_LIMIT_WAIT_TEMPLATE,
+    REQUEST_TOO_LARGE_SUGGESTION,
     TIMEOUT_SUGGESTION,
     format_wait_time,
     router_group_suggestion,
@@ -118,6 +119,18 @@ class RateLimitError(ProviderError, RetryableError):
         )
         self.wait_seconds = resolved_retry_after
         self.max_wait_seconds = max_wait_seconds
+
+
+class RequestTooLargeError(ProviderError, NonRetryableError):
+    """The provider refused the request because of its size.
+
+    Sending the same request again cannot succeed.
+    """
+
+    def __init__(self, message: str, **kwargs: Any):
+        kwargs.setdefault("failure_kind", FailureKind.REQUEST_TOO_LARGE)
+        kwargs.setdefault("suggestion", REQUEST_TOO_LARGE_SUGGESTION)
+        super().__init__(message, **kwargs)
 
 
 class RouterGroupExhaustedError(ProviderError, NonRetryableError):

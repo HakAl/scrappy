@@ -49,7 +49,7 @@ Start with `scrappy` (no arguments).
 - `/status` - Show system status
 - `/usage` - Show usage statistics
 - `/models` - List available models
-- `/model` - Show/switch mode (fast/chat/instruct)
+- `/model` - Show/set the session default tier (fast/chat/instruct)
 
 **Task Commands**
 - `/plan` - Create a task plan
@@ -161,8 +161,8 @@ The CLI uses a tiered model selection system:
 
 | Tier | Description | Use Case |
 |------|-------------|----------|
-| `fast` | 8B models | High throughput, quick responses |
-| `chat` | 70B models | Conversational quality |
-| `instruct` | Instruction-tuned | Agent/tool use, code generation |
+| `fast` | High throughput | Quick responses |
+| `chat` | Conversational quality | Ordinary chat, always |
+| `instruct` | Instruction-tuned | `/agent`, always |
 
-Switch with `/model fast`, `/model chat`, or `/model instruct`.
+`/model fast` and `/model chat` set the session default tier. It applies only to requests that name no tier and no provider, so it does not change ordinary chat or `/agent`. `/model instruct` previews the instruct tier and stores `chat`. The model shown is a preview and may not be the model chat or `/agent` uses.
