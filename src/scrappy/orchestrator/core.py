@@ -19,6 +19,7 @@ from ..infrastructure.exceptions import (
     ProviderNotFoundError,
     FailureKind,
     ProviderError,
+    RequestTooLargeError,
 )
 
 from .output import BaseOutputProtocol
@@ -348,11 +349,12 @@ class AgentOrchestrator:
         selection_type: ModelSelectionType,
         explicit_model: Optional[str],
         min_context: int,
+        exclude: frozenset[str] = frozenset(),
     ) -> Optional[str]:
         """
         Select an initial model or return an explicit model unchanged. This helper
         does not validate explicit models; request entry/dispatch paths own that
-        validation.
+        validation. Models in exclude are not selected.
         """
         if explicit_model is not None:
             return explicit_model
@@ -367,6 +369,7 @@ class AgentOrchestrator:
                 selection_type,
                 min_context=min_context,
                 session_preferred=preferred,
+                exclude=set(exclude),
             )
         except AllModelsRateLimitedError:
             # Initial selection failed before any attempt, so this does not
@@ -523,13 +526,19 @@ class AgentOrchestrator:
         min_context: int,
         auto_fallback: bool,
         stream_attempt: Callable[[str], Iterator[StreamChunk]],
+        carried: Optional[dict[str, FailureRecord]] = None,
     ) -> Iterator[StreamChunk]:
-        """Run a sync streaming dispatch loop with pre-output fallback."""
+        """Run a sync streaming dispatch loop with pre-output fallback.
+
+        carried holds models that already found this request too large in an
+        earlier attempt. They count as tried, so fallback does not resend to
+        them, and their records join any exhaustion summary.
+        """
         # Keep behavior mirrored with _stream_with_fallback_async except for
         # async iteration over stream_attempt.
         model = initial_model
-        tried_models: set[str] = set()
-        failure_summary: dict[str, FailureRecord] = {}
+        tried_models: set[str] = set(carried or {})
+        failure_summary: dict[str, FailureRecord] = dict(carried or {})
         attempts: list[ProviderAttempt] = []
         request_id = uuid4().hex
         started_at = time.perf_counter()
@@ -1291,6 +1300,7 @@ class AgentOrchestrator:
         model: Optional[str] = None,
         selection_type: Optional[ModelSelectionType] = None,
         auto_fallback: bool = True,
+        too_large_models: frozenset[str] = frozenset(),
         **kwargs
     ) -> Iterator[StreamChunk]:
         """
@@ -1306,6 +1316,8 @@ class AgentOrchestrator:
             model: Specific model ID (optional - will select if not provided)
             selection_type: Model selection type (default: INSTRUCT)
             auto_fallback: Automatically try another model before output is emitted.
+            too_large_models: Models that already answered 413 to an earlier
+                attempt at this request. The request is not sent to them again.
             **kwargs: Additional params (max_tokens, temperature, tools, etc.)
 
         Yields:
@@ -1313,6 +1325,8 @@ class AgentOrchestrator:
 
         Raises:
             AllModelsRateLimitedError: If all models are rate limited
+            RequestTooLargeError: If every remaining model already found this
+                request too large. No request is sent.
             ValueError: If no models configured for selection type, or if an
                 explicit concrete model's context is below the minimum required
                 for selection_type, or if it has no context metadata.
@@ -1334,8 +1348,35 @@ class AgentOrchestrator:
         if model is not None:
             _validate_concrete_model_context(model, min_context)
 
+        carried = {
+            carried_model: FailureRecord(
+                kind=FailureKind.REQUEST_TOO_LARGE,
+                provider=self._provider_from_model(carried_model),
+                retry_after=None,
+                message=(
+                    f"{carried_model} unavailable due to "
+                    f"{FailureKind.REQUEST_TOO_LARGE.value}"
+                ),
+            )
+            for carried_model in sorted(too_large_models)
+        }
+
         # Select model if not provided.
-        model = self._select_initial_model(selection_type, model, min_context)
+        if model is not None and model in carried:
+            raise self._carried_exhaustion_error(
+                AllModelsRateLimitedError(
+                    f"No {selection_type.value} models are currently available.",
+                ),
+                carried,
+            )
+        try:
+            model = self._select_initial_model(
+                selection_type, model, min_context, exclude=frozenset(carried),
+            )
+        except AllModelsRateLimitedError as error:
+            if not carried:
+                raise
+            raise self._carried_exhaustion_error(error, carried) from error
 
         if model is None:
             raise ValueError(
@@ -1356,7 +1397,34 @@ class AgentOrchestrator:
             min_context=min_context,
             auto_fallback=auto_fallback,
             stream_attempt=stream_attempt,
+            carried=carried,
         )
+
+    def _carried_exhaustion_error(
+        self,
+        error: AllModelsRateLimitedError,
+        carried: dict[str, FailureRecord],
+    ) -> Exception:
+        """Build the error for a request no remaining model may take.
+
+        If every known cause is the request size, waiting cannot help, so the
+        size error is returned. Otherwise the exhaustion keeps the carried
+        records beside the selector's own.
+        """
+        merged = _merge_failure_summaries(error.failure_summary, carried)
+        if all(
+            record.kind == FailureKind.REQUEST_TOO_LARGE
+            for record in merged.values()
+        ):
+            providers = ", ".join(sorted({
+                self._provider_from_model(carried_model)
+                for carried_model in carried
+            }))
+            return RequestTooLargeError(
+                f"Request is too large for {providers}",
+                provider_name=providers,
+            )
+        return AllModelsRateLimitedError(str(error), failure_summary=merged)
 
     def delegate_structured(
         self,

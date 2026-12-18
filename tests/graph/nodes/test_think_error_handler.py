@@ -11,6 +11,7 @@ import pytest
 from scrappy.graph.nodes.think_error_handler import DefaultThinkErrorHandler
 from scrappy.infrastructure.exceptions import (
     AuthenticationError,
+    FailureKind,
     NetworkError,
     ProviderError,
     ProviderExecutionError,
@@ -21,6 +22,7 @@ from scrappy.infrastructure.exceptions import (
 from scrappy.infrastructure.exceptions.provider_errors import (
     RouterGroupExhaustedError,
 )
+from scrappy.orchestrator.failure_policy import FailureRecord
 from scrappy.orchestrator.litellm_service import (
     NOT_CONFIGURED_SUGGESTION,
     NotConfiguredError,
@@ -124,3 +126,33 @@ class TestChannelSeparation:
         error = NotConfiguredError()
 
         assert error.suggestion == "Run /setup to configure provider API keys."
+
+
+GROQ_120B = "groq/openai/gpt-oss-120b"
+GROQ_20B = "groq/openai/gpt-oss-20b"
+MARKER = "PRIVATE-MARKER"
+
+
+def mixed_exhaustion():
+    return SelectionExhaustedError("no models available", failure_summary={
+        GROQ_120B: FailureRecord(
+            FailureKind.REQUEST_TOO_LARGE, "groq", None, f"{MARKER} too large"
+        ),
+        GROQ_20B: FailureRecord(FailureKind.RATE_LIMIT, "groq", 60.0, "limited"),
+    })
+
+
+class TestTooLargeModels:
+    def test_mixed_exhaustion_names_only_the_too_large_models(self, handler):
+        error = mixed_exhaustion()
+
+        result = handler.handle(error)
+
+        assert result.too_large_models == (GROQ_120B,)
+        assert result.error_category == "rate_limit"
+        assert result.suggestion == error.suggestion
+
+    def test_too_large_record_text_is_not_carried(self, handler):
+        result = handler.handle(mixed_exhaustion())
+
+        assert MARKER not in repr(result)

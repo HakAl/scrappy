@@ -16,6 +16,7 @@ from scrappy.infrastructure.exceptions import (
     AllProvidersRateLimitedError,
     AuthenticationError,
     BaseError,
+    FailureKind,
     NetworkError,
     ProviderError,
     ProviderExecutionError,
@@ -150,6 +151,11 @@ class DefaultThinkErrorHandler:
                 recovery_action=RecoveryAction.FALLBACK.value,
                 error_category="rate_limit",
                 is_fatal=False,
+                too_large_models=tuple(
+                    model
+                    for model, record in error.failure_summary.items()
+                    if record.kind == FailureKind.REQUEST_TOO_LARGE
+                ),
             )
 
         # Router group exhausted - trigger fallback to different model

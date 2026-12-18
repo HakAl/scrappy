@@ -6,6 +6,7 @@ because LiteLLM picks its exception from that field.
 """
 
 import hashlib
+import itertools
 import json
 import socket
 import sys
@@ -24,10 +25,17 @@ from scrappy.graph.agent import create_agent_runner
 from scrappy.graph.run_context import AgentRunContext
 from scrappy.graph.state import AgentState
 from scrappy.graph.tools import ToolAdapter
-from scrappy.infrastructure.exceptions import FailureKind, ProviderError
+from scrappy.infrastructure.exceptions import FailureKind, ProviderError, RequestTooLargeError
+from scrappy.infrastructure.exceptions.suggestions import REQUEST_TOO_LARGE_SUGGESTION
 from scrappy.orchestrator import litellm_service
+from scrappy.orchestrator.failure_policy import FailureRecord
 from scrappy.orchestrator.litellm_service import LiteLLMService
-from scrappy.orchestrator.model_selection import ModelSelectionService
+from scrappy.orchestrator.model_selection import (
+    ModelAvailabilityTracker,
+    ModelSelectionService,
+    ModelSelectionType,
+    SelectionExhaustedError,
+)
 from scrappy.orchestrator.provider_error_classification import (
     LiteLLMErrorRule,
     classify_litellm_error,
@@ -48,6 +56,13 @@ ANSWER = (
     '"choices":[{"index":0,"delta":{"role":"assistant","content":"the answer"},'
     '"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n'
 )
+TOOL_CALL = (
+    'data: {"id":"2","object":"chat.completion.chunk","created":1,"model":"m",'
+    '"choices":[{"index":0,"delta":{"role":"assistant","content":null,"tool_calls":'
+    '[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file",'
+    '"arguments":"{\\"path\\": \\"note.txt\\"}"}}]},"finish_reason":"tool_calls"}]}'
+    '\n\ndata: [DONE]\n\n'
+)
 
 
 @dataclass
@@ -57,7 +72,7 @@ class Provider:
     status: int = 500
     body: str = ""
     models: list[str] = field(default_factory=list)
-    replies: dict[str, tuple[int, str]] = field(default_factory=dict)
+    replies: dict[str, tuple[int, str] | list[tuple[int, str]]] = field(default_factory=dict)
 
     def fails_with(self, status, message, code=None, kind="invalid_request_error"):
         self.status, self.body = error_reply(status, message, code, kind)
@@ -72,7 +87,11 @@ def handler_for(provider):
             sent = self.rfile.read(int(self.headers["content-length"]))
             model = json.loads(sent).get("model", "gemini")
             provider.models.append(model)
-            status, text = provider.replies.get(model, (provider.status, provider.body))
+            reply = provider.replies.get(model, (provider.status, provider.body))
+            if isinstance(reply, list):
+                status, text = reply.pop(0) if len(reply) > 1 else reply[0]
+            else:
+                status, text = reply
             body = text.encode()
             self.send_response(status)
             self.send_header(
@@ -493,6 +512,9 @@ OTHERS = {
     "limited": (error_reply(429, "Slow down.", "rate_limit_exceeded"), "rate_limit"),
     "bad-key": (error_reply(401, "Invalid API Key", "invalid_api_key"), "auth"),
     "retired": (error_reply(404, "It does not exist.", "model_not_found"), "deprecated"),
+    "decommissioned": (
+        error_reply(400, "It has been decommissioned.", "model_decommissioned"), "deprecated"
+    ),
 }
 
 
@@ -523,3 +545,207 @@ def test_mixed_failures_report_the_other_cause_without_provider_text(
     assert len(provider.models) <= 4
     if other == "bad-key" and not too_large_first:
         assert provider.models == [B120]
+
+
+PLAIN_413 = error_reply(413, TOO_LARGE, "rate_limit_exceeded")
+LIMITED = error_reply(429, "Slow down.", "rate_limit_exceeded")
+GONE = error_reply(404, "It does not exist.", "model_not_found")
+DECOMMISSIONED = error_reply(400, "It has been decommissioned.", "model_decommissioned")
+MIXED = {
+    "413,429": (PLAIN_413, LIMITED),
+    "429,413": (LIMITED, PLAIN_413),
+    "413,404": (PLAIN_413, GONE),
+    "404,413": (GONE, PLAIN_413),
+    "413,400dec": (PLAIN_413, DECOMMISSIONED),
+    "400dec,413": (DECOMMISSIONED, PLAIN_413),
+}
+
+
+@pytest.mark.parametrize("case", list(MIXED))
+def test_failed_chat_turn_does_not_resend_to_a_model_that_found_it_too_large(
+    provider, tmp_path, case
+):
+    first, second = MIXED[case]
+    provider.replies = {B120: first, B20: second}
+
+    run_chat(tmp_path)
+
+    assert provider.models == [B120, B20]
+
+
+@pytest.mark.parametrize("case", list(MIXED))
+def test_failed_mixed_chat_turn_never_spills_to_gemini(provider, tmp_path, case):
+    first, second = MIXED[case]
+    provider.replies = {B120: first, B20: second}
+
+    run_chat(tmp_path, models=(GROQ_120B, GROQ_20B, GEMINI))
+
+    assert "gemini" not in provider.models
+
+
+def test_next_turn_may_use_the_model_that_found_the_last_turn_too_large(
+    provider, tmp_path
+):
+    provider.replies = {B120: PLAIN_413, B20: LIMITED}
+    _, selector = run_chat(tmp_path)
+    provider.models.clear()
+    provider.replies = {B120: (200, ANSWER)}
+
+    result, _ = run_chat(tmp_path, selector=selector)
+
+    assert provider.models[0] == B120
+    assert result["messages"][-1]["content"] == "the answer"
+
+
+def chain_then_tool_then_answer(provider, tmp_path):
+    """One turn: a failed mixed chain, a tool step, then the excluded model answers.
+
+    Every tracker read advances the clock 61s, so the 60s rate-limit cooldown has
+    expired by the next think step, while the model that found the request too
+    large stays excluded until a think step succeeds.
+    """
+    (tmp_path / "note.txt").write_text("hello")
+    clock = (1_000_000.0 + 61.0 * n for n in itertools.count()).__next__
+    provider.replies = {
+        B120: [PLAIN_413, (200, ANSWER)],
+        B20: [LIMITED, (200, TOOL_CALL), LIMITED],
+    }
+    return ModelSelectionService(
+        configured_models={GROQ_120B, GROQ_20B},
+        availability_tracker=ModelAvailabilityTracker(now=clock),
+    )
+
+
+def assert_excluded_until_success_then_offered_again(provider, result):
+    calls = provider.models
+    tool_results = [
+        m for m in result["messages"]
+        if m.get("role") == "tool" and m.get("tool_call_id") == "call_1"
+    ]
+    assert calls[:2] == [B120, B20]
+    assert calls[2:3] == [B20]
+    assert len(tool_results) == 1 and "hello" in tool_results[0]["content"]
+    assert calls[-1] == B120
+    assert result["messages"][-1]["content"] == "the answer"
+
+
+def test_model_found_too_large_is_offered_again_after_a_successful_think_step(
+    provider, tmp_path
+):
+    selector = chain_then_tool_then_answer(provider, tmp_path)
+
+    result, _ = run_chat(tmp_path, selector=selector)
+
+    assert_excluded_until_success_then_offered_again(provider, result)
+
+
+def test_hitl_enabled_graph_runs_the_failed_chain_tool_and_answer_without_interrupt(
+    provider, tmp_path
+):
+    selector = chain_then_tool_then_answer(provider, tmp_path)
+    orchestrator = make_orchestrator(
+        llm_service=make_service(), model_selector=selector, delegation_manager=Mock(),
+    )
+    graph, _ = create_agent_runner(
+        orchestrator, ToolAdapter.create_default(),
+        run_mypy_check=False, enable_hitl=True,
+    )
+    config = {
+        "configurable": {"thread_id": "h", "run_context": AgentRunContext()},
+        "recursion_limit": 60,
+    }
+    state = AgentState.create_initial("hi", str(tmp_path)).model_copy(
+        update={"current_tier": "chat"}
+    )
+
+    result = graph.invoke(state, config)
+
+    assert graph.get_state(config).next == ()
+    assert_excluded_until_success_then_offered_again(provider, result)
+
+
+def stream_chat(selector, **kwargs):
+    orchestrator = make_orchestrator(
+        llm_service=make_service(), model_selector=selector, delegation_manager=Mock(),
+    )
+    return list(orchestrator.stream_completion_with_fallback(
+        messages=[{"role": "user", "content": "hi"}],
+        selection_type=ModelSelectionType.CHAT,
+        **kwargs,
+    ))
+
+
+def test_exhaustion_names_the_model_that_found_the_request_too_large(provider):
+    selector = ModelSelectionService(configured_models={GROQ_120B, GROQ_20B})
+    selector.mark_unhealthy(GROQ_20B, FailureKind.RATE_LIMIT, retry_after=30)
+
+    caught = None
+    try:
+        stream_chat(selector, too_large_models=frozenset({GROQ_120B}))
+    except Exception as error:
+        caught = error
+
+    assert provider.models == []
+    assert isinstance(caught, SelectionExhaustedError)
+    summary = caught.failure_summary
+    assert set(summary) == {GROQ_120B, GROQ_20B}
+    assert summary[GROQ_120B] == FailureRecord(
+        kind=FailureKind.REQUEST_TOO_LARGE,
+        provider="groq",
+        retry_after=None,
+        message="groq/openai/gpt-oss-120b unavailable due to request_too_large",
+    )
+    assert summary[GROQ_20B].kind == FailureKind.RATE_LIMIT
+
+
+def assert_too_large_without_sending(provider, error):
+    assert provider.models == []
+    assert error.message == "Request is too large for groq"
+    assert error.suggestion == REQUEST_TOO_LARGE_SUGGESTION
+    assert str(error) == (
+        "Request is too large for groq\nSuggestion: " + REQUEST_TOO_LARGE_SUGGESTION
+    )
+
+
+def test_request_every_chat_model_found_too_large_is_not_sent_again(provider):
+    selector = ModelSelectionService(configured_models={GROQ_120B, GROQ_20B})
+
+    caught = None
+    try:
+        stream_chat(selector, too_large_models=frozenset({GROQ_120B, GROQ_20B}))
+    except Exception as error:
+        caught = error
+
+    assert provider.models == []
+    assert isinstance(caught, RequestTooLargeError)
+    assert_too_large_without_sending(provider, caught)
+
+
+def test_request_is_not_sent_to_a_named_model_that_found_it_too_large(provider):
+    selector = ModelSelectionService(configured_models={GROQ_120B, GROQ_20B})
+
+    with pytest.raises(RequestTooLargeError) as caught:
+        stream_chat(selector, model=GROQ_120B, too_large_models=frozenset({GROQ_120B}))
+
+    assert_too_large_without_sending(provider, caught.value)
+
+
+def test_fallback_after_a_later_rate_limit_skips_the_model_that_found_it_too_large(
+    provider, tmp_path
+):
+    """The 429 model recovers between think steps; the 413 model must stay skipped."""
+    clock = (1_000_000.0 + 61.0 * n for n in itertools.count()).__next__
+    provider.replies = {B120: [PLAIN_413, (200, ANSWER)], B20: [LIMITED]}
+    selector = ModelSelectionService(
+        configured_models={GROQ_120B, GROQ_20B},
+        availability_tracker=ModelAvailabilityTracker(now=clock),
+    )
+
+    result, _ = run_chat(tmp_path, selector=selector)
+
+    calls = provider.models
+    assert calls.count(B120) == 1
+    assert calls[:2] == [B120, B20]
+    assert len(calls) > 2 and set(calls[2:]) == {B20}
+    assert "the answer" not in [m.get("content") for m in result["messages"]]
+    assert result["last_error"]
