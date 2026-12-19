@@ -78,6 +78,8 @@ class LiteLLMThinkDelegator:
         tools: Optional[list[dict]] = None,
         run_context: Optional[AgentRunContextProtocol] = None,
         current_tier: str = "instruct",
+        *,
+        too_large_models: frozenset[str] = frozenset(),
     ) -> ThinkResult:
         """
         Synchronous completion with automatic model selection and fallback.
@@ -110,6 +112,7 @@ class LiteLLMThinkDelegator:
                 run_context=run_context,
                 cancellation_token=cancellation_token,
                 selection_type=selection_type,
+                too_large_models=too_large_models,
             )
 
             # Check for empty response
@@ -143,6 +146,8 @@ class LiteLLMThinkDelegator:
         run_context: Optional[AgentRunContextProtocol] = None,
         current_tier: str = "instruct",
         on_chunk: Optional[Callable[[str], None]] = None,
+        *,
+        too_large_models: frozenset[str] = frozenset(),
     ) -> ThinkResult:
         """
         Async streaming completion with chunk callback.
@@ -153,7 +158,10 @@ class LiteLLMThinkDelegator:
         """
         # For now, fall back to sync completion
         # Async streaming would require orchestrator async support
-        return self.complete(messages, tools, run_context, current_tier)
+        return self.complete(
+            messages, tools, run_context, current_tier,
+            too_large_models=too_large_models,
+        )
 
     def _tier_to_selection_type(self, tier: str) -> ModelSelectionType:
         """Map tier string to ModelSelectionType."""
@@ -184,6 +192,7 @@ class LiteLLMThinkDelegator:
         run_context: Optional[AgentRunContextProtocol],
         cancellation_token: Any,
         selection_type: ModelSelectionType,
+        too_large_models: frozenset[str] = frozenset(),
     ) -> ThinkResult:
         """
         Perform synchronous streaming completion via orchestrator.
@@ -207,6 +216,7 @@ class LiteLLMThinkDelegator:
         stream = self._orchestrator.stream_completion_with_fallback(
             messages=messages,
             selection_type=selection_type,
+            too_large_models=too_large_models,
             **llm_kwargs,
         )
 

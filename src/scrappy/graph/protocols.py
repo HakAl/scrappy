@@ -86,6 +86,8 @@ class ThinkResult:
     recovery_action: Optional[str] = None  # "retry", "fallback", "abort"
     error_category: Optional[str] = None  # "rate_limit", "auth", "network", etc.
     is_fatal: bool = False  # Should graph stop immediately?
+    # Models that found this request too large (HTTP 413), in attempt order.
+    too_large_models: tuple[str, ...] = field(default_factory=tuple)
 
     @property
     def is_success(self) -> bool:
@@ -133,6 +135,8 @@ class ThinkDelegatorProtocol(Protocol):
         tools: Optional[list[dict]] = None,
         run_context: Optional["AgentRunContextProtocol"] = None,
         current_tier: str = "instruct",
+        *,
+        too_large_models: frozenset[str] = frozenset(),
     ) -> ThinkResult:
         """
         Synchronous completion with automatic model selection and fallback.
@@ -149,6 +153,8 @@ class ThinkDelegatorProtocol(Protocol):
             tools: Optional tool schemas for function calling
             run_context: Optional context for affinity, cancellation, model selection
             current_tier: Model tier ("fast", "chat", "instruct")
+            too_large_models: Models that already found this request too large
+                in this failed think chain; they are not sent it again
 
         Returns:
             ThinkResult with content/tool_calls on success, error info on failure
@@ -162,6 +168,8 @@ class ThinkDelegatorProtocol(Protocol):
         run_context: Optional["AgentRunContextProtocol"] = None,
         current_tier: str = "instruct",
         on_chunk: Optional[Callable[[str], None]] = None,
+        *,
+        too_large_models: frozenset[str] = frozenset(),
     ) -> ThinkResult:
         """
         Async streaming completion with chunk callback.
@@ -177,6 +185,7 @@ class ThinkDelegatorProtocol(Protocol):
             run_context: Optional context for affinity, cancellation, model selection
             current_tier: Model tier ("fast", "chat", "instruct")
             on_chunk: Optional callback invoked with each content chunk
+            too_large_models: As for complete()
 
         Returns:
             ThinkResult with accumulated content/tool_calls on success
@@ -244,6 +253,7 @@ class StreamingOrchestratorProtocol(Protocol):
         messages: list[dict],
         model: Optional[str] = None,
         selection_type: Optional[Any] = None,  # ModelSelectionType
+        too_large_models: frozenset[str] = frozenset(),
         **kwargs: Any,
     ) -> Iterator[StreamChunk]:
         """
@@ -253,6 +263,8 @@ class StreamingOrchestratorProtocol(Protocol):
             messages: Chat messages in OpenAI format
             model: Specific model ID (optional - will select if not provided)
             selection_type: Model selection type (default: INSTRUCT)
+            too_large_models: These models already answered 413 to an earlier
+                attempt at this request; do not send it to them again
             **kwargs: Additional params (max_tokens, temperature, tools, etc.)
 
         Yields:

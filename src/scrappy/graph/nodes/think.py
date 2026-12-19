@@ -149,6 +149,13 @@ def build_system_prompt(
     return factory.create_agent_system_prompt(config)
 
 
+def _merge_ordered(
+    existing: tuple[str, ...], added: tuple[str, ...]
+) -> tuple[str, ...]:
+    """Return existing then added, without repeats, in first-seen order."""
+    return tuple(dict.fromkeys(existing + added))
+
+
 def _apply_think_result(
     state: AgentState,
     result: ThinkResult,
@@ -182,6 +189,9 @@ def _apply_think_result(
                 "recovery_action": result.recovery_action,
                 "error_category": result.error_category,
                 "error_suggestion": result.suggestion,
+                "too_large_models": _merge_ordered(
+                    state.too_large_models, result.too_large_models
+                ),
                 "done": result.is_fatal,
                 "last_input_tokens": None,
                 "last_output_tokens": None,
@@ -227,6 +237,7 @@ def _apply_think_result(
             "error_count": 0,
             "last_error": None,
             "error_suggestion": None,
+            "too_large_models": (),
             "current_model": None,  # Clear fallback mode
             "last_model_display": result.model_display,
             "last_input_tokens": final_input_tokens,
@@ -343,6 +354,7 @@ def think_node(
         tools=tools,
         run_context=run_context,
         current_tier=state.current_tier,
+        too_large_models=frozenset(state.too_large_models),
     )
 
     output_tokens = _estimate_output_tokens(result)
@@ -400,6 +412,7 @@ async def think_node_streaming(
         run_context=run_context,
         current_tier=state.current_tier,
         on_chunk=stream_callback,
+        too_large_models=frozenset(state.too_large_models),
     )
 
     output_tokens = _estimate_output_tokens(result)

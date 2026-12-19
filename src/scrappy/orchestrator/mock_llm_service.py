@@ -299,6 +299,7 @@ class MockLLMService:
         messages: list[dict],
         model: Optional[str] = None,
         selection_type: Any = None,
+        too_large_models: frozenset[str] = frozenset(),
         **kwargs: Any
     ) -> Iterator[StreamChunk]:
         """
@@ -310,6 +311,8 @@ class MockLLMService:
             messages: Chat messages
             model: Optional model name (defaults to "mock")
             selection_type: Model selection type (ignored in mock)
+            too_large_models: Models to skip (ignored in mock; named so it is
+                never passed on as a provider parameter)
             **kwargs: Additional params (ignored in mock)
 
         Yields:

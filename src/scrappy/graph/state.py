@@ -139,6 +139,13 @@ class AgentState(BaseModel):
         default=None,
         description="Actionable suggestion from exception handling, if available"
     )
+    too_large_models: tuple[str, ...] = Field(
+        default=(),
+        description=(
+            "Models that answered HTTP 413 (REQUEST_TOO_LARGE) to this failed "
+            "think chain's request; cleared on the first successful think step"
+        ),
+    )
 
     # Model selection
     current_tier: Literal["fast", "chat", "instruct"] = Field(

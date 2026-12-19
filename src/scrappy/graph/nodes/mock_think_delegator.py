@@ -57,6 +57,7 @@ class MockThinkDelegator:
         self._last_tools: Optional[list[dict]] = None
         self._last_run_context: Optional[AgentRunContextProtocol] = None
         self._last_tier: Optional[str] = None
+        self._too_large_models_calls: list[frozenset[str]] = []
 
     @property
     def call_count(self) -> int:
@@ -83,15 +84,22 @@ class MockThinkDelegator:
         """Tier from the last call."""
         return self._last_tier
 
+    @property
+    def too_large_models_calls(self) -> list[frozenset[str]]:
+        """too_large_models received by each call, in call order."""
+        return list(self._too_large_models_calls)
+
     def complete(
         self,
         messages: list[dict],
         tools: Optional[list[dict]] = None,
         run_context: Optional[AgentRunContextProtocol] = None,
         current_tier: str = "instruct",
+        *,
+        too_large_models: frozenset[str] = frozenset(),
     ) -> ThinkResult:
         """Return next scripted response."""
-        self._record_call(messages, tools, run_context, current_tier)
+        self._record_call(messages, tools, run_context, current_tier, too_large_models)
 
         try:
             return next(self._responses)
@@ -105,9 +113,11 @@ class MockThinkDelegator:
         run_context: Optional[AgentRunContextProtocol] = None,
         current_tier: str = "instruct",
         on_chunk: Optional[Callable[[str], None]] = None,
+        *,
+        too_large_models: frozenset[str] = frozenset(),
     ) -> ThinkResult:
         """Return next scripted response, simulating streaming via on_chunk."""
-        self._record_call(messages, tools, run_context, current_tier)
+        self._record_call(messages, tools, run_context, current_tier, too_large_models)
 
         try:
             result = next(self._responses)
@@ -130,9 +140,11 @@ class MockThinkDelegator:
         tools: Optional[list[dict]],
         run_context: Optional[AgentRunContextProtocol],
         current_tier: str,
+        too_large_models: frozenset[str],
     ) -> None:
         """Record call details for assertions."""
         self._call_count += 1
+        self._too_large_models_calls.append(too_large_models)
         self._last_messages = messages
         self._last_tools = tools
         self._last_run_context = run_context
@@ -167,6 +179,8 @@ class FailingThinkDelegator:
         tools: Optional[list[dict]] = None,
         run_context: Optional[AgentRunContextProtocol] = None,
         current_tier: str = "instruct",
+        *,
+        too_large_models: frozenset[str] = frozenset(),
     ) -> ThinkResult:
         """Raise configured exception."""
         self._call_count += 1
@@ -179,6 +193,8 @@ class FailingThinkDelegator:
         run_context: Optional[AgentRunContextProtocol] = None,
         current_tier: str = "instruct",
         on_chunk: Optional[Callable[[str], None]] = None,
+        *,
+        too_large_models: frozenset[str] = frozenset(),
     ) -> ThinkResult:
         """Raise configured exception."""
         self._call_count += 1
@@ -228,6 +244,8 @@ class SequenceThinkDelegator:
         tools: Optional[list[dict]] = None,
         run_context: Optional[AgentRunContextProtocol] = None,
         current_tier: str = "instruct",
+        *,
+        too_large_models: frozenset[str] = frozenset(),
     ) -> ThinkResult:
         """Return response based on message content."""
         self._call_history.append({
@@ -254,9 +272,14 @@ class SequenceThinkDelegator:
         run_context: Optional[AgentRunContextProtocol] = None,
         current_tier: str = "instruct",
         on_chunk: Optional[Callable[[str], None]] = None,
+        *,
+        too_large_models: frozenset[str] = frozenset(),
     ) -> ThinkResult:
         """Return response based on message content."""
-        result = self.complete(messages, tools, run_context, current_tier)
+        result = self.complete(
+            messages, tools, run_context, current_tier,
+            too_large_models=too_large_models,
+        )
 
         if on_chunk and result.content:
             on_chunk(result.content)
