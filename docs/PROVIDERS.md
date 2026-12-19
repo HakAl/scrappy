@@ -103,12 +103,17 @@ LiteLLM Router handles failover automatically:
 
 ## Rate Limits
 
-| Provider | Daily Quota | Best For |
-|----------|------------|----------|
-| Cerebras | 14,400 RPD | Fast tier, highest quota |
-| Groq | free plan 100 RPD per model | Fast, chat and instruct tiers |
-| Gemini | varies | Quality tier, large context |
-| SambaNova | varies | Fast tier alternative |
+Each provider sets its own limits, and they can change. Depending on the
+provider they apply per plan, organization or project. The numbers Scrappy
+stores are configured model metadata used for pacing and display, not an
+entitlement. Combined capacity across providers is not guaranteed.
+
+| Provider | Where to check limits | Best For |
+|----------|-----------------------|----------|
+| Cerebras | https://inference-docs.cerebras.ai/support/rate-limits (trial credits are finite) | Fast tier |
+| Groq | https://console.groq.com/docs/rate-limits (organization and plan limits) | Fast, chat and instruct tiers |
+| Gemini | https://ai.google.dev/gemini-api/docs/rate-limits (per project, varies by tier; actual limits in AI Studio) | Quality tier, large context |
+| SambaNova | check the provider console for current limits | Fast tier alternative |
 
 ## Adding a New Provider
 
