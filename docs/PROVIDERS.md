@@ -106,7 +106,7 @@ LiteLLM Router handles failover automatically:
 | Provider | Daily Quota | Best For |
 |----------|------------|----------|
 | Cerebras | 14,400 RPD | Fast tier, highest quota |
-| Groq | published limit 1,000 RPD per model | Fast, chat and instruct tiers |
+| Groq | free plan 100 RPD per model | Fast, chat and instruct tiers |
 | Gemini | varies | Quality tier, large context |
 | SambaNova | varies | Fast tier alternative |
 

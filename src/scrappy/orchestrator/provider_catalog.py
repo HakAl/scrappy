@@ -255,7 +255,7 @@ def build_default_catalog() -> ProviderCatalog:
             name="groq",
             env_var="GROQ_API_KEY",
             console_url="console.groq.com/keys",
-            quota="published limit 1,000 RPD per model",
+            quota="free plan 100 RPD per model; account limits vary",
             description="fast fallback for agent work",
             setup_priority=2,
             supports_brain=True,
@@ -291,7 +291,7 @@ def build_default_catalog() -> ProviderCatalog:
             context_length=131072,
             speed=SpeedRank.VERY_FAST,
             quality=QualityRank.GOOD,
-            rpd=1000,
+            rpd=100,
             tpm=8000,
         ),
         ModelFacts(
@@ -371,7 +371,7 @@ def build_default_catalog() -> ProviderCatalog:
             context_length=131072,
             speed=SpeedRank.FAST,
             quality=QualityRank.VERY_GOOD,
-            rpd=1000,
+            rpd=100,
             tpm=8000,
         ),
         ModelFacts(
@@ -429,16 +429,19 @@ def build_default_catalog() -> ProviderCatalog:
     # priority). Chat group must use models with native tool calling -
     # Llama hallucinates fake XML syntax; lower volume than agent loops,
     # so quality models carry no rate-limit risk. SambaNova fast entry
-    # rpm=1 reflects its ~40 RPD quota.
+    # rpm=1 reflects its ~40 RPD quota. Groq defaults are the published
+    # free-plan baseline for openai/gpt-oss-120b and -20b (10 RPM, 100 RPD,
+    # 8K TPM, 200K TPD; console.groq.com/docs/rate-limits, read
+    # 2026-12-19). They are not a claim about any account's entitlement.
     router_entries = (
-        RouterEntry(group="fast", model_id="groq/openai/gpt-oss-20b", tpm=8000, rpm=30),
+        RouterEntry(group="fast", model_id="groq/openai/gpt-oss-20b", tpm=8000, rpm=10),
         RouterEntry(group="fast", model_id="cerebras/llama3.1-8b", tpm=60000, rpm=30),
         RouterEntry(group="fast", model_id="sambanova/Meta-Llama-3.1-8B-Instruct", tpm=100000, rpm=1),
         RouterEntry(group="chat", model_id="gemini/gemini-2.5-flash", tpm=250000, rpm=10),
-        RouterEntry(group="chat", model_id="groq/openai/gpt-oss-120b", tpm=8000, rpm=30),
-        RouterEntry(group="chat", model_id="groq/openai/gpt-oss-20b", tpm=8000, rpm=30),
+        RouterEntry(group="chat", model_id="groq/openai/gpt-oss-120b", tpm=8000, rpm=10),
+        RouterEntry(group="chat", model_id="groq/openai/gpt-oss-20b", tpm=8000, rpm=10),
         RouterEntry(group="instruct", model_id="cerebras/gpt-oss-120b", tpm=60000, rpm=30),
-        RouterEntry(group="instruct", model_id="groq/openai/gpt-oss-120b", tpm=8000, rpm=30),
+        RouterEntry(group="instruct", model_id="groq/openai/gpt-oss-120b", tpm=8000, rpm=10),
         RouterEntry(group="instruct", model_id="cerebras/zai-glm-4.7", tpm=60000, rpm=10),
         RouterEntry(group="instruct", model_id="gemini/gemini-2.5-flash", tpm=250000, rpm=10),
         RouterEntry(group="instruct", model_id="cerebras/qwen-3-235b-a22b-instruct-2507", tpm=60000, rpm=30),

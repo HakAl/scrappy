@@ -117,7 +117,7 @@ Good resource here: https://github.com/mnfst/awesome-free-llm-apis
 
 **API Endpoint:** `https://api.groq.com/openai/v1`
 **Env Variable:** `GROQ_API_KEY`
-**Free Tier:** 30 RPM, varies by model (1000-14400 RPD)
+**Free plan (gpt-oss-120b, gpt-oss-20b):** 10 RPM, 100 RPD, 8K TPM, 200K TPD; account limits vary (console.groq.com/docs/rate-limits, read 2026-12-19)
 
 ### Instruction-Tuned Models (Prioritize These)
 

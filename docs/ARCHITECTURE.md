@@ -26,7 +26,7 @@ Orchestrator (LiteLLM Router)
     ├─── Cerebras (Primary - 14,400 RPD)
     │     └─ llama3.1-8b, llama-3.3-70b, qwen-3-235b-instruct, gpt-oss-120b
     │
-    ├─── Groq (Secondary - published limit 1,000 RPD per model)
+    ├─── Groq (Secondary - free plan 100 RPD per model)
     │     └─ openai/gpt-oss-120b, openai/gpt-oss-20b
     │
     ├─── Gemini (Overflow - 1,650 RPD, auto-fallback)
@@ -136,7 +136,7 @@ Providers are managed through LiteLLM Router, configured in `src/scrappy/orchest
 | Provider | Daily Quota | Best For | Notes |
 |----------|-------------|----------|-------|
 | Cerebras | 14,400 RPD | Fast tier, high volume | Ultra-fast inference (2000+ tok/s) |
-| Groq | published limit 1,000 RPD per model | Tool-capable models | Hosts gpt-oss-120b and gpt-oss-20b |
+| Groq | free plan 100 RPD per model | Tool-capable models | Hosts gpt-oss-120b and gpt-oss-20b |
 | Gemini | 1,650 RPD | Large context, fallback | 1M token context window |
 | SambaNova | ~40 RPD | Backup only | Very limited free tier |
 
@@ -500,7 +500,7 @@ LiteLLM supports 100+ providers out of the box. Check [LiteLLM docs](https://doc
 ### Combined Capacity
 
 - **Cerebras**: 14,400 RPD
-- **Groq**: published limit 1,000 RPD per model
+- **Groq**: free plan 100 RPD per model
 - **Gemini**: 1,650 RPD
 
 ### Routing Priority
