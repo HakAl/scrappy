@@ -5,12 +5,19 @@ Get running with Scrappy in 5 minutes. No fluff.
 First time setting up a development tool?
 Before you start, make sure you have Python and pip installed and are comfortable with a command line terminal. If not, no worries! Follow our **[Complete Beginner's Setup Guide](BEGINNERS.md)** to get everything you need.
 
-## 1. Get Free API Keys (2 min)
+## 1. Get API Keys (2 min)
 
 Pick at least one:
-- **Cerebras** (recommended): https://cloud.cerebras.ai → 14,400 requests/day
-- **Groq**: https://console.groq.com → 7,000 requests/day
-- **Gemini**: https://aistudio.google.com → 1,000 requests/day
+- **Cerebras**: https://cloud.cerebras.ai
+- **Groq**: https://console.groq.com
+- **Gemini**: https://aistudio.google.com
+
+Free access, trial credits and rate limits are set by each provider and can
+depend on your plan, organization or project. Check the provider's current
+limits (for example https://console.groq.com/docs/rate-limits,
+https://inference-docs.cerebras.ai/support/rate-limits and
+https://ai.google.dev/gemini-api/docs/rate-limits). Scrappy does not
+guarantee any daily request allowance.
 
 ## 2. Install (1 min)
 
