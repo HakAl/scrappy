@@ -23,13 +23,13 @@ Orchestrator (LiteLLM Router)
     ├─── LiteLLM Router (Provider Selection)
     │     └─ Fast tier, Quality tier, fallback chains
     │
-    ├─── Cerebras (Primary - 14,400 RPD)
+    ├─── Cerebras (Primary)
     │     └─ llama3.1-8b, llama-3.3-70b, qwen-3-235b-instruct, gpt-oss-120b
     │
     ├─── Groq (Secondary - free plan 100 RPD per model)
     │     └─ openai/gpt-oss-120b, openai/gpt-oss-20b
     │
-    ├─── Gemini (Overflow - 1,650 RPD, auto-fallback)
+    ├─── Gemini (Overflow, auto-fallback)
     │     └─ gemini-2.5-flash-lite, gemini-2.0-flash, etc.
     
 ```
@@ -68,7 +68,7 @@ result = await run_agent(
 Unlike traditional setups that require a specific "master" LLM (like Claude Code), this system allows any registered provider to act as the orchestrator brain:
 
 ```python
-# Default: Cerebras (best free tier)
+# Default: Cerebras
 orch = AgentOrchestrator()
 
 # Explicit selection
@@ -133,12 +133,17 @@ Providers are managed through LiteLLM Router, configured in `src/scrappy/orchest
 
 **Provider Details:**
 
-| Provider | Daily Quota | Best For | Notes |
-|----------|-------------|----------|-------|
-| Cerebras | 14,400 RPD | Fast tier, high volume | Ultra-fast inference (2000+ tok/s) |
-| Groq | free plan 100 RPD per model | Tool-capable models | Hosts gpt-oss-120b and gpt-oss-20b |
-| Gemini | 1,650 RPD | Large context, fallback | 1M token context window |
-| SambaNova | ~40 RPD | Backup only | Very limited free tier |
+Each provider sets its own limits, and they can change. Depending on the
+provider they apply per plan, organization or project. The numbers Scrappy
+stores are configured model metadata used for pacing and display, not an
+entitlement. Combined capacity across providers is not guaranteed.
+
+| Provider | Where to check limits | Best For | Notes |
+|----------|-----------------------|----------|-------|
+| Cerebras | https://inference-docs.cerebras.ai/support/rate-limits (trial credits are finite) | Fast tier | Ultra-fast inference (2000+ tok/s) |
+| Groq | https://console.groq.com/docs/rate-limits (organization and plan limits) | Tool-capable models | Hosts gpt-oss-120b and gpt-oss-20b |
+| Gemini | https://ai.google.dev/gemini-api/docs/rate-limits (per project, varies by tier) | Large context, fallback | 1M token context window |
+| SambaNova | check the provider console for current limits | Backup only | |
 
 **Fallback Behavior:** LiteLLM Router automatically fails over to the next provider when rate limits are hit.
 
@@ -377,7 +382,7 @@ print(result.content)
 # Auto-selects best provider for task type
 result = orch.delegate_smart(
     'What are the benefits of microservices?',
-    task_type='fast'  # Uses Cerebras (14,400 RPD)
+    task_type='fast'  # Uses Cerebras
 )
 ```
 
@@ -497,22 +502,22 @@ LiteLLM supports 100+ providers out of the box. Check [LiteLLM docs](https://doc
 
 ## Rate Limit Strategy
 
-### Combined Capacity
+### Capacity
 
-- **Cerebras**: 14,400 RPD
-- **Groq**: free plan 100 RPD per model
-- **Gemini**: 1,650 RPD
+Combined capacity across providers is not guaranteed. Each provider's limits
+depend on your plan, organization or project; see
+[PROVIDERS.md](PROVIDERS.md#rate-limits) for where to check them.
 
 ### Routing Priority
 
-1. **Cerebras** (primary) - highest quota, fast inference
+1. **Cerebras** (primary) - fast inference
 2. **Groq** (secondary) - good variety, proven reliability
 3. **Gemini** (overflow) - auto-fallback handles limits
 4. **Cohere** (embeddings only) - preserve monthly quota
 
 ### Best Practices
 
-1. **Use Cerebras for orchestrator brain** - 14,400 RPD is plenty
+1. **Use Cerebras for orchestrator brain** - fast inference
 2. **Route simple tasks to Cerebras** - maximize throughput
 3. **Reserve Groq for variety** - different models for different needs
 4. **Let Gemini handle overflow** - auto-fallback is smart
