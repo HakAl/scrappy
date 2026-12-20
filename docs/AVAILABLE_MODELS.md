@@ -75,6 +75,14 @@ This document lists all models discovered from provider APIs, with emphasis on i
 
 Good resource here: https://github.com/mnfst/awesome-free-llm-apis
 
+RPD and TPM figures in this document are either observations recorded on
+the date shown (some of those models are no longer in Scrappy's routing
+catalog) or configured model metadata that Scrappy uses for pacing and
+display. Neither is an entitlement: each provider sets its own limits per
+plan, organization or project, and they can change. Combined capacity across
+providers is not guaranteed. See [PROVIDERS.md](PROVIDERS.md#rate-limits) for
+where to check current limits.
+
 ## Summary
 
 | Provider | Total Models | Instruction-Tuned | Currently Configured |
@@ -87,7 +95,7 @@ Good resource here: https://github.com/mnfst/awesome-free-llm-apis
 
 **API Endpoint:** `https://api.cerebras.ai/v1`
 **Env Variable:** `CEREBRAS_API_KEY`
-**Free Tier:** 14,400 RPD, 60,000 TPM
+**Limits:** trial credits are finite; current limits at https://inference-docs.cerebras.ai/support/rate-limits
 
 ### All Available Models
 
@@ -161,7 +169,7 @@ Good resource here: https://github.com/mnfst/awesome-free-llm-apis
 **Primary:** `moonshotai/kimi-k2-instruct`
 - Fast inference, 128K context
 - Instruction-tuned
-- 7,000 RPD
+- 7,000 RPD (recorded 2025-11-17)
 
 **Fallback:** `llama-3.3-70b-versatile`
 - Proven reliability
@@ -173,7 +181,7 @@ Good resource here: https://github.com/mnfst/awesome-free-llm-apis
 
 **API Endpoint:** `https://generativelanguage.googleapis.com/v1beta`
 **Env Variable:** `GEMINI_API_KEY`
-**Free Tier:** Varies widely (50-1000 RPD)
+**Limits:** per project, varies by tier; current limits at https://ai.google.dev/gemini-api/docs/rate-limits
 
 ### Instruction-Tuned Models (Gemma Series)
 
@@ -334,16 +342,16 @@ Tested models for structured JSON output (critical for agent tool-calling):
 
 ## Best Models for Agent Planning
 
-### Tier 1: Primary Planner (High RPD + Perfect JSON)
+### Tier 1: Primary Planner (Perfect JSON)
 
 **Cerebras `llama-3.3-70b`** - RECOMMENDED
-- RPD: 14,400 (highest quota)
+- RPD: 14,400 (recorded 2025-11-17)
 - JSON Score: 110/100 (perfect)
 - Latency: 0.6s (fast)
 - Already configured
 
 **Cerebras `qwen-3-235b-a22b-instruct-2507`** - NEW
-- RPD: 14,400
+- RPD: 14,400 (recorded 2025-11-17)
 - JSON Score: 110/100 (perfect)
 - Latency: 1.3s (slower due to size)
 - Instruction-tuned, massive model
@@ -351,19 +359,18 @@ Tested models for structured JSON output (critical for agent tool-calling):
 ### Tier 2: Secondary Planner (Fast + Perfect JSON)
 
 **Cerebras `gpt-oss-120b`** - NEW
-- RPD: 14,400
+- RPD: 14,400 (recorded 2025-11-17)
 - 120B parameters, 128K context
-- Same high RPD as qwen-235b
 - Good fallback before Groq
 
 **Groq `moonshotai/kimi-k2-instruct`**
-- RPD: 7,000
+- RPD: 7,000 (recorded 2025-11-17)
 - JSON Score: 110/100 (perfect)
 - Latency: 0.4s (ultra-fast)
 - 131K context window
 
 **Groq `llama-3.3-70b-versatile`**
-- RPD: 1,000 (limited)
+- RPD: 1,000 (recorded 2025-11-17)
 - JSON Score: 110/100 (perfect)
 - Latency: 1.0s
 - Already configured, reliable
@@ -382,22 +389,22 @@ Tested models for structured JSON output (critical for agent tool-calling):
 ```python
 # Primary planner (best overall)
 planner = "cerebras"
-planner_model = "qwen-3-235b-a22b-instruct-2507"  # 14,400 RPD, 235B instruct
+planner_model = "qwen-3-235b-a22b-instruct-2507"  # 235B instruct
 
-# Secondary (same high RPD, 128k context)
+# Secondary (128k context)
 planner = "cerebras"
-planner_model = "gpt-oss-120b"  # 14,400 RPD, 120B
+planner_model = "gpt-oss-120b"  # 120B
 
-# Tertiary (fast, lower RPD)
+# Tertiary (fast)
 planner = "groq"
-planner_model = "moonshotai/kimi-k2-instruct"  # 7,000 RPD, 0.4s
+planner_model = "moonshotai/kimi-k2-instruct"  # 0.4s latency
 
-# Executor (fast, high volume)
+# Executor (fast)
 executor = "cerebras"
-executor_model = "llama3.1-8b"  # 14,400 RPD, ultra-fast
+executor_model = "llama3.1-8b"  # ultra-fast
 ```
 
-Combined capacity: 21,400+ RPD for agent workflows
+Combined capacity is not guaranteed; it depends on each provider's current limits for your plan, organization or project.
 
 ---
 
@@ -405,7 +412,7 @@ Combined capacity: 21,400+ RPD for agent workflows
 
 1. **Cerebras and Groq models excel at JSON compliance** - All tested models scored 110/100
 2. **Gemini models have JSON formatting issues** - They add markdown code fences
-3. **Cerebras has highest RPD (14,400)** - Use as primary provider
+3. **Cerebras is the configured primary provider** - its 14,400 RPD is configured metadata, not an allowance
 4. **gpt-oss-120b available on both Cerebras and Groq** - 120B model with 128k context
-5. **Kimi K2 is fast and reliable** - 0.4s latency, 128k context, 7k RPD
+5. **Kimi K2 was fast and reliable when tested (2025-11-17)** - 0.4s latency, 128k context
 

@@ -257,7 +257,8 @@ from src.orchestrator.config import OrchestratorConfig
 
 config = OrchestratorConfig()
 reason = config.get_provider_reason("cerebras")
-# "14,400 RPD - highest daily quota"
+# "<quota label> - <description>" from the provider definition, e.g.
+# "14,400 RPD - best default for agent work" (a configured label, not an allowance)
 ```
 
 ### CLIConfig (`src/cli/cli_config.py`)
